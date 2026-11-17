@@ -199,11 +199,17 @@ func TestLoginResumesPending(t *testing.T) {
 	run(t, f, st, Options{Agent: true, Dir: dir})
 	f.tokenFn = func(n int, w http.ResponseWriter) { pendingResp(w) }
 	code, ls := run(t, f, st, Options{Agent: true, Dir: dir, Wait: 300 * time.Millisecond})
+	if len(ls) != 1 {
+		t.Fatalf("want one line: %v", ls)
+	}
 	if code != 2 || ls[len(ls)-1]["action_url"] != "http://x/device?c=1" || ls[len(ls)-1]["status"] != "login_required" {
 		t.Fatalf("still pending: %d %v", code, ls)
 	}
 	f.tokenFn = func(n int, w http.ResponseWriter) { jsonOut(w, 200, map[string]any{"data": tokens("r1")}) }
 	code, ls = run(t, f, st, Options{Agent: true, Dir: dir, Wait: time.Second})
+	if len(ls) != 1 {
+		t.Fatalf("want one line: %v", ls)
+	}
 	if code != 0 || ls[len(ls)-1]["status"] != "ok" {
 		t.Fatalf("approved: %d %v", code, ls)
 	}
@@ -447,5 +453,63 @@ func TestLogoutOnline(t *testing.T) {
 	code := Logout(context.Background(), out.Printer{JSON: true, Out: &so}, f.client(), st, t.TempDir())
 	if ls := lines(so.String()); code != 0 || ls[0]["revoked"] != true || f.signout != 1 {
 		t.Fatalf("%d %v", code, ls)
+	}
+}
+
+func TestLoginBrowserOpenedInJSONTerminalRun(t *testing.T) {
+	var opened []string
+	old := openBrowser
+	openBrowser = func(u string) error { opened = append(opened, u); return nil }
+	defer func() { openBrowser = old }()
+	f := newFake(t)
+	var so bytes.Buffer
+	Run(context.Background(), out.Printer{JSON: true, Out: &so}, f.client(), newMem(), Options{Dir: t.TempDir(), Poll: 10 * time.Millisecond})
+	if len(opened) != 1 || opened[0] != "http://x/device?c=1" {
+		t.Fatalf("opened %v", opened)
+	}
+	opened = nil
+	Run(context.Background(), out.Printer{JSON: true, Out: &so}, f.client(), newMem(), Options{Dir: t.TempDir(), Poll: 10 * time.Millisecond, NoBrowser: true})
+	if len(opened) != 0 {
+		t.Fatalf("opened despite --no-browser: %v", opened)
+	}
+}
+
+type failSave struct{ *memStore }
+
+func (failSave) Save(string, creds.Credential) error { return creds.ErrKeychainUnavailable }
+
+func TestLoginSaveFailureClearsPending(t *testing.T) {
+	f := newFake(t)
+	dir := t.TempDir()
+	code, ls := run(t, f, failSave{newMem()}, Options{Agent: true, Dir: dir})
+	if code != 2 {
+		t.Fatal(code, ls)
+	}
+	code, ls = run(t, f, failSave{newMem()}, Options{Agent: true, Dir: dir, Wait: time.Second})
+	if code != 1 || ls[len(ls)-1]["code"] != "keychain_unavailable" {
+		t.Fatalf("%d %v", code, ls)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "pending.json")); err == nil {
+		t.Fatal("pending.json kept")
+	}
+	run(t, f, newMem(), Options{Agent: true, Dir: dir})
+	if f.starts != 2 {
+		t.Fatalf("starts = %d, want a fresh grant", f.starts)
+	}
+}
+
+func TestLoginWaitOutlastsGrant(t *testing.T) {
+	f := newFake(t)
+	f.tokenFn = func(n int, w http.ResponseWriter) { pendingResp(w) }
+	dir, st := t.TempDir(), newMem()
+	b, _ := json.Marshal(pending{Origin: api.Origin(f.srv.URL), DeviceCode: "dev9", UserCode: "X", Link: "http://x/dead",
+		ExpiresAt: time.Now().Add(300 * time.Millisecond), Interval: 1})
+	_ = os.WriteFile(filepath.Join(dir, "pending.json"), b, 0o600)
+	code, ls := run(t, f, st, Options{Agent: true, Dir: dir, Wait: 5 * time.Second})
+	if code != 2 || len(ls) != 1 || ls[0]["status"] != "login_required" || ls[0]["action_url"] == "http://x/dead" {
+		t.Fatalf("%d %v", code, ls)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "pending.json")); err == nil {
+		t.Fatal("pending.json kept")
 	}
 }

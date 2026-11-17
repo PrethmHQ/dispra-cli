@@ -65,11 +65,13 @@ func Run(ctx context.Context, p out.Printer, c api.Client, s creds.Store, o Opti
 	if o.Agent {
 		deadline = minTime(deadline, time.Now().Add(o.Wait))
 	}
-	if p.JSON {
-		p.Refuse(linkRefusal(pg)) // first line, before any poll; the exit code is ours to decide
-	} else {
-		p.Info("Open this link to sign in:\n  %s\nCode: %s", pg.Link, pg.UserCode)
-		if !o.NoBrowser && !o.Agent {
+	if !o.Agent { // a resumed agent run prints only its final answer line
+		if p.JSON {
+			p.Refuse(linkRefusal(pg)) // first line, before any poll; the exit code is ours to decide
+		} else {
+			p.Info("Open this link to sign in:\n  %s\nCode: %s", pg.Link, pg.UserCode)
+		}
+		if !o.NoBrowser {
 			_ = openBrowser(pg.Link)
 		}
 	}
@@ -145,7 +147,7 @@ func poll(ctx context.Context, p out.Printer, c api.Client, s creds.Store, o Opt
 			return p.Refuse(out.Refusal{Status: "refused", Code: "interrupted", Message: "Interrupted."})
 		}
 	}
-	if o.Agent { // still pending: hand the same link back
+	if o.Agent && time.Now().Before(pg.ExpiresAt) { // still pending: hand the same link back
 		return p.Refuse(linkRefusal(pg))
 	}
 	clearPending(o.Dir)
@@ -158,6 +160,7 @@ func finish(ctx context.Context, p out.Printer, s creds.Store, o Options, pg pen
 		return p.Refuse(out.Refusal{Status: "refused", Code: "lock_failed", Message: err.Error()})
 	}
 	defer unlock()
+	clearPending(o.Dir) // the device code is spent whatever Save does
 	if err := s.Save(pg.Origin, t.Credential()); err != nil {
 		code := "save_failed"
 		if errors.Is(err, creds.ErrKeychainUnavailable) {
@@ -165,14 +168,13 @@ func finish(ctx context.Context, p out.Printer, s creds.Store, o Options, pg pen
 		}
 		return p.Refuse(out.Refusal{Status: "refused", Code: code, Message: err.Error()})
 	}
-	clearPending(o.Dir)
 	_, rcap := creds.Claims(t.AccessToken)
 	p.Result(map[string]any{"status": "ok", "user": t.User, "org": t.Workspace, "role_cap": rcap})
 	return 0
 }
 
 // openBrowser uses the OS opener; the URL is a single argument, never via a shell.
-func openBrowser(url string) error {
+var openBrowser = func(url string) error {
 	switch runtime.GOOS {
 	case "darwin":
 		return exec.Command("open", url).Start()
