@@ -49,7 +49,7 @@ func New(base string) (Client, error) {
 			return Client{}, fmt.Errorf("API URL must be https (http only for localhost): %q", base)
 		}
 	}
-	return Client{BaseURL: strings.TrimRight(base, "/"), HTTP: &http.Client{Timeout: 30 * time.Second}}, nil
+	return Client{BaseURL: strings.TrimRight(base, "/"), HTTP: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 
 // Origin is scheme://lowercased-host, no path.

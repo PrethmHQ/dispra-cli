@@ -70,3 +70,24 @@ func TestClientParsesErrorEnvelope(t *testing.T) {
 		}
 	}
 }
+
+func TestClientDoesNotFollowRedirect(t *testing.T) {
+	seen := make(chan struct{}, 1)
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { seen <- struct{}{} }))
+	defer target.Close()
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	defer source.Close()
+	c, _ := New(source.URL)
+	err := c.Do(context.Background(), "POST", "/", map[string]string{"refresh_token": "secret"}, nil, "token")
+	var e *Error
+	if !errors.As(err, &e) || e.Status != http.StatusTemporaryRedirect {
+		t.Fatalf("got %v", err)
+	}
+	select {
+	case <-seen:
+		t.Fatal("redirect reached target")
+	default:
+	}
+}

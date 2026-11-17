@@ -169,7 +169,7 @@ func finish(ctx context.Context, p out.Printer, s creds.Store, o Options, pg pen
 		return p.Refuse(out.Refusal{Status: "refused", Code: code, Message: err.Error()})
 	}
 	_, rcap := creds.Claims(t.AccessToken)
-	p.Result(map[string]any{"status": "ok", "user": t.User, "org": t.Workspace, "role_cap": rcap})
+	p.Result(map[string]any{"status": "ok", "user": map[string]any{"id": t.User["id"], "email": t.User["email"], "name": t.User["name"]}, "org": map[string]any{"id": t.Workspace["id"], "name": t.Workspace["name"]}, "role_cap": rcap})
 	return 0
 }
 

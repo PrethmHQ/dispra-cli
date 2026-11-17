@@ -53,9 +53,9 @@ func Whoami(ctx context.Context, p out.Printer, c api.Client, s creds.Store) int
 		if m.Usr != sub {
 			continue
 		}
-		eff := m.OrgRole
-		if rcap != "" && roleRank[rcap] < roleRank[m.OrgRole] {
-			eff = rcap
+		eff := rcap
+		if roleRank[eff] == 0 {
+			eff = "viewer"
 		}
 		p.Result(map[string]any{"status": "ok",
 			"user": map[string]string{"id": m.Usr, "name": m.Name, "email": m.Email},
@@ -78,6 +78,11 @@ func sessionErr(p out.Printer, err error) int {
 // Logout removes the local credential (both backends) and any pending grant,
 // then asks the server to revoke the session; "revoked" says whether it did.
 func Logout(ctx context.Context, p out.Printer, c api.Client, s creds.Store, dir string) int {
+	unlock, err := creds.LockDir(ctx, dir)
+	if err != nil {
+		return p.Refuse(out.Refusal{Status: "refused", Code: "lock_failed", Message: err.Error()})
+	}
+	defer unlock()
 	origin := api.Origin(c.BaseURL)
 	cr, err := s.Load(origin)
 	if err != nil && !errors.Is(err, creds.ErrNotFound) && !errors.Is(err, creds.ErrKeychainUnavailable) {

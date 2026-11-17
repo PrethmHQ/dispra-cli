@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -57,8 +58,8 @@ func tokens(refresh string) map[string]any {
 	return map[string]any{
 		"access_token": jwt("usr1", "developer"), "refresh_token": refresh,
 		"expires_at": time.Now().Add(time.Hour).Format(time.RFC3339),
-		"user":       map[string]any{"id": "usr1", "email": "a@b.c"},
-		"workspace":  map[string]any{"id": "org1", "name": "Acme"},
+		"user":       map[string]any{"id": "usr1", "email": "a@b.c", "name": "Ann", "contact": "private"},
+		"workspace":  map[string]any{"id": "org1", "name": "Acme", "address": "private"},
 	}
 }
 
@@ -224,6 +225,7 @@ func TestLoginResumesPending(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "pending.json")); err == nil {
 		t.Fatal("pending.json kept")
 	}
+
 	if c, _ := st.Load(api.Origin(f.srv.URL)); c.RefreshToken != "r1" {
 		t.Fatalf("stored %+v", c)
 	}
@@ -263,6 +265,9 @@ func TestLoginSavesCredential(t *testing.T) {
 	last := ls[len(ls)-1]
 	if code != 0 || last["status"] != "ok" || last["role_cap"] != "developer" || last["user"] == nil || last["org"] == nil {
 		t.Fatalf("%d %v", code, ls)
+	}
+	if !reflect.DeepEqual(last, map[string]any{"status": "ok", "role_cap": "developer", "user": map[string]any{"id": "usr1", "email": "a@b.c", "name": "Ann"}, "org": map[string]any{"id": "org1", "name": "Acme"}}) {
+		t.Fatalf("unexpected output: %v", last)
 	}
 	if c, _ := st.Load(api.Origin(f.srv.URL)); c.RefreshToken != "r1" || c.OrgID != "org1" || c.AccessToken == "" {
 		t.Fatalf("stored %+v", c)
@@ -511,5 +516,52 @@ func TestLoginWaitOutlastsGrant(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "pending.json")); err == nil {
 		t.Fatal("pending.json kept")
+	}
+}
+
+func TestWhoamiOrgRolesAndCaps(t *testing.T) {
+	for _, role := range []string{"owner", "member"} {
+		for _, cap := range []string{"viewer", "developer", "admin", "unknown", ""} {
+			t.Run(role+"/"+cap, func(t *testing.T) {
+				f := newFake(t)
+				st := newMem()
+				seed(f, st, time.Hour)
+				cr, _ := st.Load(api.Origin(f.srv.URL))
+				cr.AccessToken = jwt("usr1", cap)
+				_ = st.Save(api.Origin(f.srv.URL), cr)
+				f.members = func(w http.ResponseWriter, r *http.Request) {
+					jsonOut(w, 200, map[string]any{"data": map[string]any{"members": []map[string]any{{"usr": "usr1", "org_role": role}}}})
+				}
+				code, result := whoami(t, f, st)
+				want := cap
+				if want == "unknown" || want == "" {
+					want = "viewer"
+				}
+				if code != 0 || result[0]["effective_role"] != want {
+					t.Fatalf("%d %v", code, result)
+				}
+			})
+		}
+	}
+}
+
+func TestLogoutWaitsForRefreshLock(t *testing.T) {
+	f := newFake(t)
+	st := newMem()
+	seed(f, st, time.Hour)
+	dir := t.TempDir()
+	unlock, err := creds.LockDir(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	var output bytes.Buffer
+	if code := Logout(ctx, out.Printer{JSON: true, Out: &output}, f.client(), st, dir); code == 0 {
+		t.Fatalf("logout succeeded while locked: %s", output.String())
+	}
+	if _, err := st.Load(api.Origin(f.srv.URL)); err != nil {
+		t.Fatalf("credential removed while locked: %v", err)
 	}
 }
