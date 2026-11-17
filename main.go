@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"golang.org/x/term"
 
@@ -53,13 +54,19 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return parseFail(err, args, stdout, stderr)
 	}
 	if pre.NArg() == 0 {
-		fmt.Fprintln(stderr, "usage: dispra [--json] [--yes] <command>\ncommands: version")
+		fmt.Fprintln(stderr, "usage: dispra [--json] [--yes] <command>\ncommands: login, whoami, logout, version")
 		return 1
 	}
 	name, rest := pre.Arg(0), pre.Args()[1:]
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	sc := commonFlags(fs)
+	var noBrowser bool
+	wait := 90 * time.Second
+	if name == "login" {
+		fs.BoolVar(&noBrowser, "no-browser", false, "print the link without opening a browser")
+		fs.DurationVar(&wait, "wait", wait, "agent mode: how long to poll a pending login")
+	}
 	if err := fs.Parse(rest); err != nil {
 		return parseFail(err, append(append([]string{}, args...), rest...), stdout, stderr)
 	}
@@ -80,6 +87,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "version":
 		env.P.Result(map[string]string{"version": version})
 		return 0
+	case "login":
+		return cmdLogin(env, noBrowser, wait)
+	case "whoami":
+		return cmdWhoami(env)
+	case "logout":
+		return cmdLogout(env)
 	}
 	return env.P.Refuse(out.Refusal{Status: "refused", Code: "unknown_command", Message: "unknown command: " + name})
 }

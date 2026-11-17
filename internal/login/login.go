@@ -1,0 +1,183 @@
+// Package login runs the device-login flow and the whoami and logout commands.
+package login
+
+import (
+	"context"
+	"errors"
+	"os/exec"
+	"runtime"
+	"time"
+
+	"github.com/PrethmHQ/dispra-cli/internal/api"
+	"github.com/PrethmHQ/dispra-cli/internal/creds"
+	"github.com/PrethmHQ/dispra-cli/internal/out"
+)
+
+type Options struct {
+	NoBrowser     bool
+	DeviceName    string
+	ClientVersion string
+	Agent         bool          // never prompt, never wait on a long poll
+	Wait          time.Duration // agent mode, resuming a grant: how long to poll
+	Dir           string        // holds pending.json and the lock
+	Poll          time.Duration // overrides the server interval (tests)
+}
+
+func linkRefusal(p pending) out.Refusal {
+	return out.Refusal{
+		Status: "login_required", Code: "login_required",
+		Message: "Open the link and allow this device.", Action: "open_link", ActionURL: p.Link,
+		Extra: map[string]any{"user_code": p.UserCode, "expires_in": int(time.Until(p.ExpiresAt).Round(time.Second) / time.Second)},
+	}
+}
+
+func loginRequired(msg string) out.Refusal {
+	return out.Refusal{Status: "login_required", Code: "login_required", Message: msg, Action: "login"}
+}
+
+// Run starts (or resumes) a device grant and, unless agent mode says to hand
+// the link back, polls until it ends. It returns the exit code.
+func Run(ctx context.Context, p out.Printer, c api.Client, s creds.Store, o Options) int {
+	origin := api.Origin(c.BaseURL)
+	unlock, err := creds.LockDir(ctx, o.Dir)
+	if err != nil {
+		return p.Refuse(out.Refusal{Status: "refused", Code: "lock_failed", Message: err.Error()})
+	}
+	pg, resumed := loadPending(o.Dir, origin)
+	if !resumed {
+		d, err := startGrant(ctx, c, o)
+		if err == nil {
+			pg = pending{Origin: origin, DeviceCode: d.DeviceCode, UserCode: d.UserCode, Link: d.Link,
+				ExpiresAt: time.Now().Add(time.Duration(d.ExpiresIn) * time.Second), Interval: d.Interval}
+			err = savePending(o.Dir, pg)
+		}
+		if err != nil {
+			unlock()
+			return p.Refuse(out.Refusal{Status: "refused", Code: "login_start_failed", Message: err.Error()})
+		}
+	}
+	unlock()
+
+	if o.Agent && !resumed {
+		return p.Refuse(linkRefusal(pg))
+	}
+	deadline := pg.ExpiresAt
+	if o.Agent {
+		deadline = minTime(deadline, time.Now().Add(o.Wait))
+	}
+	if p.JSON {
+		p.Refuse(linkRefusal(pg)) // first line, before any poll; the exit code is ours to decide
+	} else {
+		p.Info("Open this link to sign in:\n  %s\nCode: %s", pg.Link, pg.UserCode)
+		if !o.NoBrowser && !o.Agent {
+			_ = openBrowser(pg.Link)
+		}
+	}
+	return poll(ctx, p, c, s, o, pg, deadline)
+}
+
+type grant struct {
+	DeviceCode string `json:"device_code"`
+	UserCode   string `json:"user_code"`
+	Link       string `json:"verification_uri_complete"`
+	Interval   int    `json:"interval"`
+	ExpiresIn  int    `json:"expires_in"`
+}
+
+func startGrant(ctx context.Context, c api.Client, o Options) (grant, error) {
+	var g grant
+	err := c.Do(ctx, "POST", "/v1/auth/device/code", map[string]string{"device_name": o.DeviceName, "client_version": o.ClientVersion}, &g, "")
+	return g, err
+}
+
+func minTime(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
+}
+
+func sleep(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+func poll(ctx context.Context, p out.Printer, c api.Client, s creds.Store, o Options, pg pending, deadline time.Time) int {
+	interval := time.Duration(pg.Interval) * time.Second
+	if o.Poll > 0 {
+		interval = o.Poll
+	}
+	if interval <= 0 {
+		interval = 5 * time.Second
+	}
+	for {
+		var t creds.Tokens
+		err := c.Do(ctx, "POST", "/v1/auth/device/token", map[string]string{"device_code": pg.DeviceCode}, &t, "")
+		wait := interval
+		var ae *api.Error
+		switch {
+		case err == nil:
+			return finish(ctx, p, s, o, pg, t)
+		case errors.As(err, &ae) && ae.Code == "access_denied":
+			clearPending(o.Dir)
+			return p.Refuse(out.Refusal{Status: "refused", Code: "access_denied", Message: "Login was denied."})
+		case errors.As(err, &ae) && ae.Code == "expired_token":
+			clearPending(o.Dir)
+			return p.Refuse(loginRequired("The login link expired. Run `dispra login` again."))
+		case errors.As(err, &ae) && ae.Status == 429:
+			if ae.RetryAfter > 0 {
+				wait = ae.RetryAfter
+			}
+		case errors.As(err, &ae) && ae.Code == "authorization_pending":
+		default:
+			return p.Refuse(out.Refusal{Status: "refused", Code: "login_poll_failed", Message: err.Error()})
+		}
+		if !time.Now().Before(deadline) {
+			break
+		}
+		if !sleep(ctx, min(wait, time.Until(deadline)+time.Millisecond)) && ctx.Err() != nil {
+			return p.Refuse(out.Refusal{Status: "refused", Code: "interrupted", Message: "Interrupted."})
+		}
+	}
+	if o.Agent { // still pending: hand the same link back
+		return p.Refuse(linkRefusal(pg))
+	}
+	clearPending(o.Dir)
+	return p.Refuse(loginRequired("The login link expired. Run `dispra login` again."))
+}
+
+func finish(ctx context.Context, p out.Printer, s creds.Store, o Options, pg pending, t creds.Tokens) int {
+	unlock, err := creds.LockDir(ctx, o.Dir)
+	if err != nil {
+		return p.Refuse(out.Refusal{Status: "refused", Code: "lock_failed", Message: err.Error()})
+	}
+	defer unlock()
+	if err := s.Save(pg.Origin, t.Credential()); err != nil {
+		code := "save_failed"
+		if errors.Is(err, creds.ErrKeychainUnavailable) {
+			code = "keychain_unavailable"
+		}
+		return p.Refuse(out.Refusal{Status: "refused", Code: code, Message: err.Error()})
+	}
+	clearPending(o.Dir)
+	_, rcap := creds.Claims(t.AccessToken)
+	p.Result(map[string]any{"status": "ok", "user": t.User, "org": t.Workspace, "role_cap": rcap})
+	return 0
+}
+
+// openBrowser uses the OS opener; the URL is a single argument, never via a shell.
+func openBrowser(url string) error {
+	switch runtime.GOOS {
+	case "darwin":
+		return exec.Command("open", url).Start()
+	case "windows":
+		return exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
+	}
+	return exec.Command("xdg-open", url).Start()
+}

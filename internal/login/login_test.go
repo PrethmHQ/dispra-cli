@@ -1,0 +1,451 @@
+package login
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/PrethmHQ/dispra-cli/internal/api"
+	"github.com/PrethmHQ/dispra-cli/internal/creds"
+	"github.com/PrethmHQ/dispra-cli/internal/out"
+)
+
+type memStore struct {
+	mu sync.Mutex
+	m  map[string]creds.Credential
+}
+
+func newMem() *memStore { return &memStore{m: map[string]creds.Credential{}} }
+func (s *memStore) Save(o string, c creds.Credential) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.m[o] = c
+	return nil
+}
+func (s *memStore) Load(o string) (creds.Credential, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.m[o]
+	if !ok {
+		return c, creds.ErrNotFound
+	}
+	return c, nil
+}
+func (s *memStore) Delete(o string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.m, o)
+	return nil
+}
+
+func jwt(sub, rcap string) string {
+	p, _ := json.Marshal(map[string]string{"sub": sub, "rcap": rcap})
+	return "h." + base64.RawURLEncoding.EncodeToString(p) + ".s"
+}
+
+func tokens(refresh string) map[string]any {
+	return map[string]any{
+		"access_token": jwt("usr1", "developer"), "refresh_token": refresh,
+		"expires_at": time.Now().Add(time.Hour).Format(time.RFC3339),
+		"user":       map[string]any{"id": "usr1", "email": "a@b.c"},
+		"workspace":  map[string]any{"id": "org1", "name": "Acme"},
+	}
+}
+
+// fake is a prethm-api stand-in; tokenFn answers each device poll.
+type fake struct {
+	srv       *httptest.Server
+	mu        sync.Mutex
+	starts    int
+	polls     []string // device codes polled
+	pollTimes []time.Time
+	tokenFn   func(n int, w http.ResponseWriter)
+	refresh   func(w http.ResponseWriter)
+	members   func(w http.ResponseWriter, r *http.Request)
+	auth      []string // Authorization headers seen on members
+	signout   int
+}
+
+func jsonOut(w http.ResponseWriter, code int, v any) {
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func pendingResp(w http.ResponseWriter) {
+	jsonOut(w, 400, map[string]any{"error": "authorization_pending"})
+}
+
+func newFake(t *testing.T) *fake {
+	f := &fake{}
+	f.tokenFn = func(n int, w http.ResponseWriter) { jsonOut(w, 200, map[string]any{"data": tokens("r1")}) }
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/auth/device/code", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.starts++
+		n := f.starts
+		f.mu.Unlock()
+		jsonOut(w, 200, map[string]any{"data": map[string]any{
+			"device_code": "dev" + string(rune('0'+n)), "user_code": "ABCD-" + string(rune('0'+n)),
+			"verification_uri": "http://x/device", "verification_uri_complete": "http://x/device?c=" + string(rune('0'+n)),
+			"interval": 1, "expires_in": 600}})
+	})
+	mux.HandleFunc("/v1/auth/device/token", func(w http.ResponseWriter, r *http.Request) {
+		var b struct {
+			DeviceCode string `json:"device_code"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		f.mu.Lock()
+		f.polls = append(f.polls, b.DeviceCode)
+		f.pollTimes = append(f.pollTimes, time.Now())
+		n, fn := len(f.polls), f.tokenFn
+		f.mu.Unlock()
+		fn(n, w)
+	})
+	mux.HandleFunc("/v1/auth/refresh", func(w http.ResponseWriter, r *http.Request) {
+		if f.refresh != nil {
+			f.refresh(w)
+			return
+		}
+		jsonOut(w, 200, map[string]any{"data": tokens("r2")})
+	})
+	mux.HandleFunc("/v1/auth/signout", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.signout++
+		f.mu.Unlock()
+		jsonOut(w, 200, map[string]any{"data": map[string]any{}})
+	})
+	mux.HandleFunc("/v1/cloud/orgs/org1/members", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.auth = append(f.auth, r.Header.Get("Authorization"))
+		f.mu.Unlock()
+		if f.members != nil {
+			f.members(w, r)
+			return
+		}
+		jsonOut(w, 200, map[string]any{"data": map[string]any{"members": []map[string]any{
+			{"usr": "other", "org_role": "viewer"},
+			{"usr": "usr1", "name": "Ann", "email": "a@b.c", "org_role": "admin"}}}})
+	})
+	f.srv = httptest.NewServer(mux)
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func (f *fake) client() api.Client { c, _ := api.New(f.srv.URL); return c }
+
+func run(t *testing.T, f *fake, s creds.Store, o Options) (int, []map[string]any) {
+	t.Helper()
+	var so, se bytes.Buffer
+	if o.Dir == "" {
+		o.Dir = t.TempDir()
+	}
+	if o.Poll == 0 {
+		o.Poll = 10 * time.Millisecond
+	}
+	o.NoBrowser = true
+	code := Run(context.Background(), out.Printer{JSON: true, Out: &so, Err: &se}, f.client(), s, o)
+	return code, lines(so.String())
+}
+
+func lines(s string) []map[string]any {
+	var r []map[string]any
+	for _, l := range strings.Split(strings.TrimSpace(s), "\n") {
+		m := map[string]any{}
+		if json.Unmarshal([]byte(l), &m) == nil && len(m) > 0 {
+			r = append(r, m)
+		}
+	}
+	return r
+}
+
+func TestLoginJSONPrintsLinkFirst(t *testing.T) {
+	f := newFake(t)
+	f.tokenFn = func(n int, w http.ResponseWriter) { jsonOut(w, 200, map[string]any{"data": tokens("r1")}) }
+	_, ls := run(t, f, newMem(), Options{})
+	first := ls[0]
+	if first["status"] != "login_required" || first["code"] != "login_required" ||
+		first["message"] != "Open the link and allow this device." || first["action"] != "open_link" ||
+		first["action_url"] != "http://x/device?c=1" || first["user_code"] != "ABCD-1" || first["expires_in"] != float64(600) {
+		t.Fatalf("first line: %v", first)
+	}
+}
+
+func TestLoginAgentReturnsAtOnce(t *testing.T) {
+	f := newFake(t)
+	dir := t.TempDir()
+	code, ls := run(t, f, newMem(), Options{Agent: true, Dir: dir})
+	if code != 2 || len(f.polls) != 0 || len(ls) != 1 || ls[0]["status"] != "login_required" {
+		t.Fatalf("code=%d polls=%d out=%v", code, len(f.polls), ls)
+	}
+	fi, err := os.Stat(filepath.Join(dir, "pending.json"))
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("pending: %v %v", fi, err)
+	}
+}
+
+func TestLoginResumesPending(t *testing.T) {
+	f := newFake(t)
+	dir, st := t.TempDir(), newMem()
+	run(t, f, st, Options{Agent: true, Dir: dir})
+	f.tokenFn = func(n int, w http.ResponseWriter) { pendingResp(w) }
+	code, ls := run(t, f, st, Options{Agent: true, Dir: dir, Wait: 300 * time.Millisecond})
+	if code != 2 || ls[len(ls)-1]["action_url"] != "http://x/device?c=1" || ls[len(ls)-1]["status"] != "login_required" {
+		t.Fatalf("still pending: %d %v", code, ls)
+	}
+	f.tokenFn = func(n int, w http.ResponseWriter) { jsonOut(w, 200, map[string]any{"data": tokens("r1")}) }
+	code, ls = run(t, f, st, Options{Agent: true, Dir: dir, Wait: time.Second})
+	if code != 0 || ls[len(ls)-1]["status"] != "ok" {
+		t.Fatalf("approved: %d %v", code, ls)
+	}
+	if f.starts != 1 {
+		t.Fatalf("starts = %d", f.starts)
+	}
+	for _, p := range f.polls {
+		if p != "dev1" {
+			t.Fatalf("polled %q", p)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "pending.json")); err == nil {
+		t.Fatal("pending.json kept")
+	}
+	if c, _ := st.Load(api.Origin(f.srv.URL)); c.RefreshToken != "r1" {
+		t.Fatalf("stored %+v", c)
+	}
+}
+
+func TestLoginPoll429(t *testing.T) {
+	f := newFake(t)
+	f.tokenFn = func(n int, w http.ResponseWriter) {
+		switch n {
+		case 1:
+			w.Header().Set("Retry-After", "2")
+			jsonOut(w, 429, map[string]any{"error": map[string]any{"code": "rate_limited"}})
+		default:
+			jsonOut(w, 200, map[string]any{"data": tokens("r1")})
+		}
+	}
+	code, _ := run(t, f, newMem(), Options{})
+	if code != 0 || len(f.pollTimes) != 2 {
+		t.Fatalf("code=%d polls=%d", code, len(f.pollTimes))
+	}
+	if d := f.pollTimes[1].Sub(f.pollTimes[0]); d < 2*time.Second {
+		t.Fatalf("gap %v", d)
+	}
+}
+
+func TestLoginSavesCredential(t *testing.T) {
+	f := newFake(t)
+	f.tokenFn = func(n int, w http.ResponseWriter) {
+		if n == 1 {
+			pendingResp(w)
+			return
+		}
+		jsonOut(w, 200, map[string]any{"data": tokens("r1")})
+	}
+	st := newMem()
+	code, ls := run(t, f, st, Options{})
+	last := ls[len(ls)-1]
+	if code != 0 || last["status"] != "ok" || last["role_cap"] != "developer" || last["user"] == nil || last["org"] == nil {
+		t.Fatalf("%d %v", code, ls)
+	}
+	if c, _ := st.Load(api.Origin(f.srv.URL)); c.RefreshToken != "r1" || c.OrgID != "org1" || c.AccessToken == "" {
+		t.Fatalf("stored %+v", c)
+	}
+}
+
+func TestLoginDenied(t *testing.T) {
+	f := newFake(t)
+	f.tokenFn = func(n int, w http.ResponseWriter) { jsonOut(w, 400, map[string]any{"error": "access_denied"}) }
+	code, ls := run(t, f, newMem(), Options{})
+	if code != 1 || ls[len(ls)-1]["code"] != "access_denied" {
+		t.Fatalf("%d %v", code, ls)
+	}
+}
+
+func TestLoginExpired(t *testing.T) {
+	f := newFake(t)
+	f.tokenFn = func(n int, w http.ResponseWriter) { jsonOut(w, 400, map[string]any{"error": "expired_token"}) }
+	code, ls := run(t, f, newMem(), Options{})
+	last := ls[len(ls)-1]
+	if code != 2 || last["status"] != "login_required" {
+		t.Fatalf("%d %v", code, ls)
+	}
+}
+
+func TestLoginDeniedClearsPending(t *testing.T) {
+	f := newFake(t)
+	dir, st := t.TempDir(), newMem()
+	run(t, f, st, Options{Agent: true, Dir: dir})
+	f.tokenFn = func(n int, w http.ResponseWriter) { jsonOut(w, 400, map[string]any{"error": "access_denied"}) }
+	code, _ := run(t, f, st, Options{Agent: true, Dir: dir, Wait: time.Second})
+	if code != 1 {
+		t.Fatal(code)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "pending.json")); err == nil {
+		t.Fatal("pending.json kept")
+	}
+}
+
+// TestHelperLogin is the child process of TestLoginConcurrentStart.
+func TestHelperLogin(t *testing.T) {
+	if os.Getenv("DISPRA_HELPER") != "login" {
+		t.Skip("helper")
+	}
+	c, _ := api.New(os.Getenv("HELPER_URL"))
+	s, _ := creds.Open(os.Getenv("HELPER_DIR"), nil)
+	Run(context.Background(), out.Printer{JSON: true}, c, s, Options{Agent: true, NoBrowser: true, Dir: os.Getenv("HELPER_DIR"), Wait: 200 * time.Millisecond, Poll: 20 * time.Millisecond})
+}
+
+func TestLoginConcurrentStart(t *testing.T) {
+	f := newFake(t)
+	f.mu.Lock()
+	f.tokenFn = func(n int, w http.ResponseWriter) { pendingResp(w) }
+	f.mu.Unlock()
+	dir := t.TempDir()
+	outs := make([][]byte, 2)
+	var wg sync.WaitGroup
+	for i := range outs {
+		cmd := exec.Command(os.Args[0], "-test.run=TestHelperLogin")
+		cmd.Env = append(os.Environ(), "DISPRA_HELPER=login", "HELPER_URL="+f.srv.URL, "HELPER_DIR="+dir)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			outs[i], _ = cmd.Output()
+		}()
+	}
+	wg.Wait()
+	if f.starts != 1 {
+		t.Fatalf("starts = %d", f.starts)
+	}
+	for _, o := range outs {
+		ls := lines(string(o))
+		if len(ls) == 0 || ls[0]["user_code"] != "ABCD-1" {
+			t.Fatalf("out: %s", o)
+		}
+	}
+}
+
+func whoami(t *testing.T, f *fake, s creds.Store) (int, []map[string]any) {
+	var so, se bytes.Buffer
+	code := Whoami(context.Background(), out.Printer{JSON: true, Out: &so, Err: &se}, f.client(), s)
+	return code, lines(so.String())
+}
+
+func seed(f *fake, s creds.Store, exp time.Duration) {
+	_ = s.Save(api.Origin(f.srv.URL), creds.Credential{RefreshToken: "r1", AccessToken: jwt("usr1", "viewer"), AccessExpiresAt: time.Now().Add(exp), OrgID: "org1"})
+}
+
+func TestWhoamiNoCredential(t *testing.T) {
+	code, ls := whoami(t, newFake(t), newMem())
+	if code != 2 || ls[0]["status"] != "login_required" {
+		t.Fatalf("%d %v", code, ls)
+	}
+}
+
+func TestWhoamiRefreshFails(t *testing.T) {
+	f := newFake(t)
+	f.refresh = func(w http.ResponseWriter) {
+		jsonOut(w, 401, map[string]any{"error": map[string]any{"code": "unauthorized"}})
+	}
+	st := newMem()
+	seed(f, st, -time.Hour)
+	code, ls := whoami(t, f, st)
+	if code != 2 || ls[0]["status"] != "login_required" {
+		t.Fatalf("%d %v", code, ls)
+	}
+	if _, err := st.Load(api.Origin(f.srv.URL)); err == nil {
+		t.Fatal("credential kept")
+	}
+}
+
+func TestWhoamiAsksServer(t *testing.T) {
+	f := newFake(t)
+	st := newMem()
+	seed(f, st, time.Hour) // fresh cache, still calls the server
+	rejected := true
+	f.members = func(w http.ResponseWriter, r *http.Request) {
+		if rejected {
+			rejected = false
+			jsonOut(w, 401, map[string]any{"error": map[string]any{"code": "unauthorized"}})
+			return
+		}
+		jsonOut(w, 200, map[string]any{"data": map[string]any{"members": []map[string]any{
+			{"usr": "usr1", "name": "Ann", "email": "a@b.c", "org_role": "admin"}}}})
+	}
+	code, ls := whoami(t, f, st)
+	if code != 0 || len(f.auth) != 2 {
+		t.Fatalf("%d %v auth=%v", code, ls, f.auth)
+	}
+	r := ls[0]
+	// refreshed token carries rcap developer; own role admin -> effective developer
+	if r["org_role"] != "admin" || r["role_cap"] != "developer" || r["effective_role"] != "developer" {
+		t.Fatalf("%v", r)
+	}
+
+	// 401 then refresh 401 -> login_required
+	f2 := newFake(t)
+	st2 := newMem()
+	seed(f2, st2, time.Hour)
+	f2.members = func(w http.ResponseWriter, r *http.Request) {
+		jsonOut(w, 401, map[string]any{"error": map[string]any{"code": "unauthorized"}})
+	}
+	f2.refresh = func(w http.ResponseWriter) {
+		jsonOut(w, 401, map[string]any{"error": map[string]any{"code": "unauthorized"}})
+	}
+	code, ls = whoami(t, f2, st2)
+	if code != 2 || ls[0]["status"] != "login_required" {
+		t.Fatalf("%d %v", code, ls)
+	}
+}
+
+func TestCredentialBoundToOrigin(t *testing.T) {
+	a, b := newFake(t), newFake(t)
+	st := newMem()
+	seed(a, st, time.Hour)
+	code, ls := whoami(t, b, st)
+	if code != 2 || ls[0]["status"] != "login_required" || len(b.auth) != 0 {
+		t.Fatalf("%d %v auth=%v", code, ls, b.auth)
+	}
+}
+
+func TestLogoutOffline(t *testing.T) {
+	f := newFake(t)
+	st := newMem()
+	seed(f, st, time.Hour)
+	f.srv.Close()
+	var so, se bytes.Buffer
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "pending.json"), []byte("{}"), 0o600)
+	code := Logout(context.Background(), out.Printer{JSON: true, Out: &so, Err: &se}, f.client(), st, dir)
+	ls := lines(so.String())
+	if code != 0 || ls[0]["status"] != "ok" || ls[0]["revoked"] != false || !strings.Contains(ls[0]["message"].(string), "dashboard") {
+		t.Fatalf("%d %v", code, ls)
+	}
+	if _, err := st.Load(api.Origin(f.srv.URL)); err == nil {
+		t.Fatal("credential kept")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "pending.json")); err == nil {
+		t.Fatal("pending kept")
+	}
+}
+
+func TestLogoutOnline(t *testing.T) {
+	f := newFake(t)
+	st := newMem()
+	seed(f, st, time.Hour)
+	var so bytes.Buffer
+	code := Logout(context.Background(), out.Printer{JSON: true, Out: &so}, f.client(), st, t.TempDir())
+	if ls := lines(so.String()); code != 0 || ls[0]["revoked"] != true || f.signout != 1 {
+		t.Fatalf("%d %v", code, ls)
+	}
+}
