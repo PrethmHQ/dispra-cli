@@ -12,8 +12,8 @@ func TestDetect(t *testing.T) {
 		who  string
 	}{
 		{"claudecode", map[string]string{"CLAUDECODE": "1"}, true, true, "claude-code"},
-		{"dispra", map[string]string{"DISPRA_AGENT": "1"}, true, true, "unknown"},
-		{"no tty", nil, false, true, "unknown"},
+		{"dispra", map[string]string{"DISPRA_AGENT": "1"}, true, true, "none"},
+		{"no tty", nil, false, true, "none"},
 		{"human", nil, true, false, "none"},
 		{"yes alone", map[string]string{"DISPRA_YES": "1"}, true, false, "none"},
 	}

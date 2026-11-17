@@ -13,9 +13,9 @@ type Refusal struct {
 	Status    string `json:"status"` // refused | action_required | login_required
 	Code      string `json:"code"`
 	Message   string `json:"message"`
-	Action    string `json:"action,omitempty"`
-	ActionURL string `json:"action_url,omitempty"`
-	// Extra fields merged into the JSON object (e.g. user_code, expires_in).
+	Action    string `json:"action"`
+	ActionURL string `json:"action_url"`
+	// Extra fields merged into the JSON object (e.g. user_code, expires_in); the five core keys cannot be overwritten.
 	Extra map[string]any `json:"-"`
 }
 
@@ -57,7 +57,9 @@ func (p Printer) Refuse(r Refusal) int {
 		m := map[string]any{}
 		_ = json.Unmarshal(b, &m)
 		for k, v := range r.Extra {
-			m[k] = v
+			if _, reserved := m[k]; !reserved {
+				m[k] = v
+			}
 		}
 		_ = json.NewEncoder(p.out()).Encode(m)
 	} else {

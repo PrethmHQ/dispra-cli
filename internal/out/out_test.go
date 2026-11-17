@@ -49,3 +49,18 @@ func TestInfoGoesToStderr(t *testing.T) {
 		t.Errorf("out=%q err=%q", o.String(), e.String())
 	}
 }
+
+func TestRefuseAlwaysEmitsAllKeys(t *testing.T) {
+	var o bytes.Buffer
+	Printer{JSON: true, Out: &o}.Refuse(Refusal{Status: "refused", Code: "c", Message: "m", Extra: map[string]any{"status": "x"}})
+	var m map[string]any
+	if err := json.Unmarshal(o.Bytes(), &m); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := m["action_url"]; !ok || v != "" {
+		t.Errorf("action_url: %v", m)
+	}
+	if v, ok := m["action"]; !ok || v != "" || len(m) != 5 || m["status"] != "refused" {
+		t.Errorf("shape: %v", m)
+	}
+}

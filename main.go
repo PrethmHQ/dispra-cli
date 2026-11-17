@@ -2,10 +2,13 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+
+	"golang.org/x/term"
 
 	"github.com/PrethmHQ/dispra-cli/internal/agent"
 	"github.com/PrethmHQ/dispra-cli/internal/api"
@@ -35,9 +38,11 @@ type Env struct {
 	Client    func() (api.Client, error) // built from DISPRA_API_URL, with User-Agent set
 }
 
+// isTTY: /dev/null is a character device but not a terminal, so use x/term.
+func isTTY(f *os.File) bool { return term.IsTerminal(int(f.Fd())) }
+
 func stdinIsTTY() bool {
-	fi, err := os.Stdin.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+	return isTTY(os.Stdin)
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
@@ -45,7 +50,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	pre.SetOutput(stderr)
 	pc := commonFlags(pre)
 	if err := pre.Parse(args); err != nil {
-		return 2
+		return parseFail(err, args, stdout, stderr)
 	}
 	if pre.NArg() == 0 {
 		fmt.Fprintln(stderr, "usage: dispra [--json] [--yes] <command>\ncommands: version")
@@ -56,7 +61,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	sc := commonFlags(fs)
 	if err := fs.Parse(rest); err != nil {
-		return 2
+		return parseFail(err, append(append([]string{}, args...), rest...), stdout, stderr)
 	}
 	env := Env{Common: Common{JSON: pc.JSON || sc.JSON, Yes: pc.Yes || sc.Yes}}
 	env.P = out.Printer{JSON: env.JSON, Out: stdout, Err: stderr}
@@ -80,3 +85,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
+
+// parseFail: -h exits 0; any other flag error exits 1 (a JSON "usage" refusal with --json).
+func parseFail(err error, args []string, stdout, stderr io.Writer) int {
+	if errors.Is(err, flag.ErrHelp) {
+		return 0
+	}
+	json := false
+	for _, a := range args {
+		if a == "--json" || a == "-json" {
+			json = true
+		}
+	}
+	p := out.Printer{JSON: json, Out: stdout, Err: stderr}
+	return p.Refuse(out.Refusal{Status: "refused", Code: "usage", Message: err.Error()})
+}
