@@ -82,4 +82,6 @@ Other deployment commands: `dcloud redeploy <service>` (the live build again, fo
 - Don't change the person's sign-in or keys, and don't work around a `key_access_denied` refusal: the key's access is a choice
   they made.
 
-Docs: https://docs.dispralabs.com
+Docs: https://docs.dispralabs.com. To read them, fetch https://docs.dispralabs.com/llms.txt (every page with a summary) and
+the page's markdown by adding `.md` to its address (e.g. https://docs.dispralabs.com/guides/install-the-cli.md). The developer API
+spec is https://docs.dispralabs.com/openapi.json.

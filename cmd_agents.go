@@ -198,7 +198,8 @@ Variables, domains and dispra.yaml:
 Safety: never run destructive commands on production without the person's say-so: ` + "`rollback`" + `, ` + "`stop`" + `, ` + "`scale`" + ` down,
 ` + "`vars unset`" + `, ` + "`domain remove`" + `, ` + "`apply --prune`" + `, or deleting anything (` + "`dcloud api DELETE ...`" + `).
 
-Docs: https://docs.dispralabs.com (guides, the CLI, and the developer API).
+Docs: https://docs.dispralabs.com (guides, the CLI, and the developer API). For agents: https://docs.dispralabs.com/llms.txt lists
+every page; add ` + "`.md`" + ` to any page's address for its markdown, and https://docs.dispralabs.com/openapi.json is the API spec.
 `)
 	b.WriteString(agentsEnd + "\n")
 	return b.String()

@@ -62,7 +62,7 @@ func TestAgentsWritesAndReplacesTheBlock(t *testing.T) {
 	if !strings.HasPrefix(got, mine+"\n"+agentsStart+"\n") || !strings.HasSuffix(got, agentsEnd+"\n") {
 		t.Fatalf("AGENTS.md:\n%s", got)
 	}
-	for _, want := range []string{"--json", "action_url", "dcloud deploy <service> --wait --json", "--build <dep_...>", "dcloud plan --json", "production", "https://docs.dispralabs.com", "Not linked yet"} {
+	for _, want := range []string{"--json", "action_url", "dcloud deploy <service> --wait --json", "--build <dep_...>", "dcloud plan --json", "production", "https://docs.dispralabs.com/llms.txt", "https://docs.dispralabs.com", "Not linked yet"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("block lacks %q", want)
 		}
