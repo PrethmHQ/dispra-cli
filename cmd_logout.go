@@ -8,7 +8,7 @@ import (
 	"github.com/PrethmHQ/dispra-cli/internal/login"
 )
 
-func cmdLogout(env Env) int {
+func cmdLogout(env Env, _ []string) int {
 	c, s, dir, exit, ok := session(env)
 	if !ok {
 		return exit

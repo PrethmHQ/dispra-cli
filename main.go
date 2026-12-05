@@ -1,4 +1,6 @@
-// Command dispra is the Dispra Cloud CLI, built for AI agents and people.
+// Command dcloud is the Dispra Cloud CLI, for people and for AI agents: everything inside a project of a workspace (services, deployments,
+// logs, shells, variables, volumes, domains, environments, and dispra.yaml). Creating projects, people, billing and workspace settings are
+// the dashboard's.
 package main
 
 import (
@@ -7,7 +9,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"time"
+	"sort"
+	"strings"
 
 	"golang.org/x/term"
 
@@ -18,83 +21,172 @@ import (
 
 var version = "dev" // set with -ldflags "-X main.version=..."
 
-const defaultAPI = "https://api.dispralabs.com"
+const (
+	defaultAPI    = "https://api.dispralabs.com"
+	defaultDevAPI = "https://devapi.dispralabs.com"
+	defaultApp    = "https://cloud.dispralabs.com"
+)
 
-// Common holds the flags every subcommand accepts, before or after its name.
-type Common struct{ JSON, Yes bool }
-
-func commonFlags(fs *flag.FlagSet) *Common {
-	c := &Common{}
-	fs.BoolVar(&c.JSON, "json", false, "one JSON object per line on stdout")
-	fs.BoolVar(&c.Yes, "yes", false, "answer confirmations (does not turn on agent mode)")
-	return c
+// Common holds the flags every command accepts, before or after its name.
+type Common struct {
+	JSON, Yes    bool
+	Project, Env string
 }
 
-// Env is what subcommands (login, whoami, ...) get to work with.
+func commonFlags(fs *flag.FlagSet, c *Common) {
+	fs.BoolVar(&c.JSON, "json", c.JSON, "one JSON object per line on stdout")
+	fs.BoolVar(&c.Yes, "yes", c.Yes, "answer confirmations (does not turn on agent mode)")
+	fs.StringVar(&c.Project, "project", c.Project, "project id (prj_...), over the folder's link")
+	fs.StringVar(&c.Env, "env", c.Env, "environment name or id, over the folder's link")
+}
+
+// Env is what commands get to work with.
 type Env struct {
 	Common
 	P         out.Printer
+	Stdin     io.Reader
 	AgentMode bool
 	AgentName string
-	Client    func() (api.Client, error) // built from DISPRA_API_URL, with User-Agent set
+	Getenv    func(string) string
+	Client    func() (api.Client, error) // the API host (sessions), with User-Agent set
 }
 
 // isTTY: /dev/null is a character device but not a terminal, so use x/term.
 func isTTY(f *os.File) bool { return term.IsTerminal(int(f.Fd())) }
 
-func stdinIsTTY() bool {
-	return isTTY(os.Stdin)
+func stdinIsTTY() bool { return isTTY(os.Stdin) }
+
+// command is one subcommand: flags adds its own flags; run gets the arguments left after flags.
+type command struct {
+	usage string
+	help  string
+	flags func(fs *flag.FlagSet) func(env Env, args []string) int
+}
+
+var commands map[string]command
+
+func init() {
+	commands = map[string]command{
+		"version": {"version", "print the version", func(*flag.FlagSet) func(Env, []string) int {
+			return func(env Env, _ []string) int { env.P.Result(map[string]string{"version": version}); return 0 }
+		}},
+		"login":        {"login [--no-browser]", "sign in through the browser (device login)", loginFlags},
+		"whoami":       {"whoami", "who this sign-in is", noFlags(cmdWhoami)},
+		"logout":       {"logout", "sign out on this device", noFlags(cmdLogout)},
+		"link":         {"link [--project prj_...] [--env name]", "link this folder to a project and environment (.dcloud/)", noFlags(cmdLink)},
+		"unlink":       {"unlink", "remove this folder's link", noFlags(cmdUnlink)},
+		"status":       {"status", "the environment's services and their deployments", noFlags(cmdStatus)},
+		"services":     {"services", "same as status", noFlags(cmdStatus)},
+		"environments": {"environments", "the project's environments", noFlags(cmdEnvironments)},
+		"env":          {"env create <name> [--from <env>]", "create an environment (copying another's services)", envFlags},
+		"open":         {"open [service]", "open the dashboard page", noFlags(cmdOpen)},
+		"deploy":       {"deploy <service>", "build and deploy the latest commit", deployFlags("deploy")},
+		"redeploy":     {"redeploy <service>", "deploy the live build again (new variables)", deployFlags("redeploy")},
+		"rollback":     {"rollback <service> [dep_...]", "go back to an earlier deployment (default: the one before)", deployFlags("rollback")},
+		"restart":      {"restart <service>", "restart its replicas, no build", lifecycleFlags("restart")},
+		"stop":         {"stop <service>", "stop it until started", lifecycleFlags("stop")},
+		"start":        {"start <service>", "start a stopped service", lifecycleFlags("start")},
+		"scale":        {"scale <service> [--cpu 1000m] [--memory 1Gi] [--disk 2Gi] [--replicas N]", "change its size per replica and replicas", scaleFlags},
+		"logs":         {"logs [service] [-n 100] [--no-follow] [--build [dep_...]] [--page] [--limit N] [--cursor c] [--search text]", "read and follow logs", logsFlags},
+		"ssh":          {"ssh <service> [--replica N]", "a shell in a running replica", sshFlags},
+		"vars":         {"vars [list|set K=V...|unset K...|import .env|pull [file]] [--service s]", "variables (the environment's, or a service's)", varsFlags},
+		"volumes":      {"volumes", "the environment's volumes", noFlags(cmdVolumes)},
+		"volume":       {"volume create <name> --size 10Gi | attach <name> <service> <path> | backup <name> | restore <name> <bkp_...>", "manage a volume", volumeFlags},
+		"domains":      {"domains [service]", "custom domains", noFlags(cmdDomains)},
+		"domain":       {"domain add <service> <domain> | remove <domain> | verify <domain>", "manage a custom domain", noFlags(cmdDomain)},
+		"plan":         {"plan [-f dispra.yaml] [--prune]", "what applying dispra.yaml would change", configFlags("plan")},
+		"apply":        {"apply [-f dispra.yaml] [--prune] [--no-deploy]", "apply dispra.yaml (shows the plan, then asks)", configFlags("apply")},
+		"config":       {"config export | validate [-f dispra.yaml]", "write the environment as dispra.yaml, or check a file", configFlags("config")},
+		"api":          {"api METHOD /v1/cloud/... [--data JSON]", "call any developer API route with this sign-in", apiFlags},
+	}
+}
+
+func noFlags(fn func(Env, []string) int) func(*flag.FlagSet) func(Env, []string) int {
+	return func(*flag.FlagSet) func(Env, []string) int { return fn }
+}
+
+func usage(w io.Writer) {
+	fmt.Fprintln(w, "usage: dcloud [--json] [--yes] [--project prj_...] [--env name] <command> [args]")
+	fmt.Fprintln(w, "\ncommands:")
+	names := make([]string, 0, len(commands))
+	for n := range commands {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		fmt.Fprintf(w, "  %-13s %s\n", n, commands[n].help)
+	}
+	fmt.Fprintln(w, "\nSign in with `dcloud login`, or set DCLOUD_TOKEN to a project key (CI). Link a folder with `dcloud link`.")
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	pre := flag.NewFlagSet("dispra", flag.ContinueOnError)
+	return runWith(args, stdout, stderr, os.Stdin, os.Getenv, stdinIsTTY())
+}
+
+func runWith(args []string, stdout, stderr io.Writer, stdin io.Reader, getenv func(string) string, tty bool) int {
+	var c Common
+	pre := flag.NewFlagSet("dcloud", flag.ContinueOnError)
 	pre.SetOutput(stderr)
-	pc := commonFlags(pre)
+	commonFlags(pre, &c)
 	if err := pre.Parse(args); err != nil {
 		return parseFail(err, args, stdout, stderr)
 	}
-	if pre.NArg() == 0 {
-		fmt.Fprintln(stderr, "usage: dispra [--json] [--yes] <command>\ncommands: login, whoami, logout, version")
-		return 1
+	if pre.NArg() == 0 || pre.Arg(0) == "help" {
+		usage(stderr)
+		if pre.NArg() == 0 {
+			return 1
+		}
+		return 0
 	}
 	name, rest := pre.Arg(0), pre.Args()[1:]
+	cmd, ok := commands[name]
+	if !ok {
+		p := out.Printer{JSON: c.JSON, Out: stdout, Err: stderr}
+		return p.Refuse(out.Refusal{Status: "refused", Code: "unknown_command", Message: "unknown command: " + name + " (dcloud help lists them)"})
+	}
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	sc := commonFlags(fs)
-	var noBrowser bool
-	wait := 90 * time.Second
-	if name == "login" {
-		fs.BoolVar(&noBrowser, "no-browser", false, "print the link without opening a browser")
-		fs.DurationVar(&wait, "wait", wait, "agent mode: how long to poll a pending login")
-	}
-	if err := fs.Parse(rest); err != nil {
+	fs.Usage = func() { fmt.Fprintf(stderr, "usage: dcloud %s\n", cmd.usage); fs.PrintDefaults() }
+	commonFlags(fs, &c)
+	runFn := cmd.flags(fs)
+	positional, err := parseInterspersed(fs, rest)
+	if err != nil {
 		return parseFail(err, append(append([]string{}, args...), rest...), stdout, stderr)
 	}
-	env := Env{Common: Common{JSON: pc.JSON || sc.JSON, Yes: pc.Yes || sc.Yes}}
+	env := Env{Common: c, Stdin: stdin, Getenv: getenv}
 	env.P = out.Printer{JSON: env.JSON, Out: stdout, Err: stderr}
-	env.AgentMode, env.AgentName = agent.Detect(os.Getenv, stdinIsTTY())
+	env.AgentMode, env.AgentName = agent.Detect(getenv, tty)
 	env.Client = func() (api.Client, error) {
-		base := os.Getenv("DISPRA_API_URL")
-		if base == "" {
-			base = defaultAPI
-		}
-		c, err := api.New(base)
-		c.UserAgent = fmt.Sprintf("dispra-cli/%s (agent=%s; skill=none)", version, env.AgentName)
-		return c, err
+		base := firstNonEmpty(getenv("DCLOUD_API_URL"), getenv("DISPRA_API_URL"), defaultAPI)
+		cl, err := api.New(base)
+		cl.UserAgent = fmt.Sprintf("dcloud/%s (agent=%s)", version, env.AgentName)
+		return cl, err
 	}
+	return runFn(env, positional)
+}
 
-	switch name {
-	case "version":
-		env.P.Result(map[string]string{"version": version})
-		return 0
-	case "login":
-		return cmdLogin(env, noBrowser, wait)
-	case "whoami":
-		return cmdWhoami(env)
-	case "logout":
-		return cmdLogout(env)
+// parseInterspersed lets flags come after positional arguments (dcloud logs api -n 50), as people type them.
+func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
+	var positional []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, err
+		}
+		if fs.NArg() == 0 {
+			return positional, nil
+		}
+		positional = append(positional, fs.Arg(0))
+		args = fs.Args()[1:]
 	}
-	return env.P.Refuse(out.Refusal{Status: "refused", Code: "unknown_command", Message: "unknown command: " + name})
+}
+
+func firstNonEmpty(v ...string) string {
+	for _, s := range v {
+		if strings.TrimSpace(s) != "" {
+			return strings.TrimSpace(s)
+		}
+	}
+	return ""
 }
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }

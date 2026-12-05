@@ -1,0 +1,370 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// fakeAPI is a /v1/cloud developer API with one project (prj_1), one environment (production, env_1) and one service (api, svc_1).
+type fakeAPI struct {
+	*httptest.Server
+	mu     sync.Mutex
+	calls  []string         // "METHOD /path?query"
+	bodies map[string][]any // by "METHOD /path": the JSON bodies sent
+	routes map[string]any   // "METHOD /path" -> data, or func(*http.Request) (int, any)
+}
+
+func newFakeAPI(t *testing.T) *fakeAPI {
+	f := &fakeAPI{bodies: map[string][]any{}, routes: map[string]any{
+		"GET /v1/cloud/projects/prj_1/environments": map[string]any{"environments": []any{map[string]any{"env": "env_1", "name": "production", "is_production": true}}},
+		"GET /v1/cloud/environments/env_1/services": map[string]any{"services": []any{map[string]any{"svc": "svc_1", "name": "api"}}},
+	}}
+	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer dsp_test" {
+			w.WriteHeader(401)
+			return
+		}
+		key := r.Method + " " + r.URL.Path
+		f.mu.Lock()
+		f.calls = append(f.calls, key+"?"+r.URL.RawQuery)
+		if raw, _ := io.ReadAll(r.Body); len(raw) > 0 {
+			var v any
+			_ = json.Unmarshal(raw, &v)
+			f.bodies[key] = append(f.bodies[key], v)
+		}
+		h, ok := f.routes[key]
+		f.mu.Unlock()
+		status, data := 200, h
+		if fn, isFn := h.(func(*http.Request) (int, any)); isFn {
+			status, data = fn(r)
+		}
+		if !ok {
+			status, data = 404, nil
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		if status >= 300 {
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": "not_found", "message": "no route " + key}, "data": data})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+	}))
+	t.Cleanup(f.Close)
+	return f
+}
+
+func (f *fakeAPI) on(key string, data any) { f.mu.Lock(); f.routes[key] = data; f.mu.Unlock() }
+
+func (f *fakeAPI) body(t *testing.T, key string, i int) map[string]any {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.bodies[key]) <= i {
+		t.Fatalf("no body %d for %s (calls: %v)", i, key, f.calls)
+	}
+	m, _ := f.bodies[key][i].(map[string]any)
+	return m
+}
+
+func (f *fakeAPI) called(prefix string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, prefix) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// dcloud runs the CLI against the fake with a project key, aimed at prj_1 / production.
+func (f *fakeAPI) dcloud(t *testing.T, args ...string) (int, string, string) {
+	t.Helper()
+	env := map[string]string{"DCLOUD_TOKEN": "dsp_test", "DCLOUD_DEVAPI_URL": f.URL}
+	var o, e bytes.Buffer
+	code := runWith(append([]string{"--project", "prj_1", "--env", "production"}, args...), &o, &e, strings.NewReader(""), func(k string) string { return env[k] }, false)
+	return code, o.String(), e.String()
+}
+
+func TestLogsPage(t *testing.T) {
+	f := newFakeAPI(t)
+	f.on("GET /v1/cloud/projects/prj_1/logs", map[string]any{"items": []any{
+		map[string]any{"ts": "2026-12-01T10:00:02Z", "level": "error", "message": "second", "tags": map[string]any{"replica": "r1"}},
+		map[string]any{"ts": "2026-12-01T10:00:01Z", "level": "info", "message": "first"},
+	}, "next_cursor": "c2"})
+	code, out, errOut := f.dcloud(t, "logs", "api", "--page", "--limit", "2", "--search", "boom")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if i, j := strings.Index(out, "first"), strings.Index(out, "[r1] ERROR second"); i < 0 || j < i {
+		t.Errorf("lines not oldest first: %q", out)
+	}
+	if !strings.Contains(errOut, "next_cursor: c2") {
+		t.Errorf("no next_cursor: %q", errOut)
+	}
+	calls := f.called("GET /v1/cloud/projects/prj_1/logs")
+	if len(calls) != 1 {
+		t.Fatalf("calls %v", calls)
+	}
+	for _, want := range []string{"env=env_1", "svc=svc_1", "q=boom", "limit=2", "phase=live"} {
+		if !strings.Contains(calls[0], want) {
+			t.Errorf("%s lacks %s", calls[0], want)
+		}
+	}
+
+	code, out, _ = f.dcloud(t, "--json", "logs", "--cursor", "c2")
+	if code != 0 || strings.Count(out, "\n") != 1 || !strings.Contains(out, `"next_cursor":"c2"`) {
+		t.Errorf("json page: exit %d %q", code, out)
+	}
+	if c := f.called("GET /v1/cloud/projects/prj_1/logs")[1]; !strings.Contains(c, "cursor=c2") || strings.Contains(c, "svc=") {
+		t.Errorf("environment page call %s", c)
+	}
+
+	if code, _, _ := f.dcloud(t, "logs", "api", "-n", "751"); code != 1 {
+		t.Errorf("-n 751: exit %d", code)
+	}
+}
+
+func TestLogsBuildStream(t *testing.T) {
+	f := newFakeAPI(t)
+	f.on("GET /v1/cloud/services/svc_1/deployments", map[string]any{"deployments": []any{map[string]any{"dep": "dep_9", "state": "building"}}})
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/cloud/deployments/dep_9/logs/stream", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("kind") != "build" {
+			w.WriteHeader(400)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "event: gap\ndata: {\"skipped\":3}\n\n: ping\n\nevent: line\nid: 1\ndata: {\"at\":\"2026-12-01T10:00:00Z\",\"level\":\"info\",\"message\":\"npm ci\"}\n\nevent: end\ndata: {\"state\":\"failed\"}\n\n")
+	})
+	inner := f.Config.Handler
+	f.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/logs/stream") {
+			mux.ServeHTTP(w, r)
+			return
+		}
+		inner.ServeHTTP(w, r)
+	})
+	code, out, errOut := f.dcloud(t, "logs", "api", "--build")
+	if code != 1 {
+		t.Errorf("a failed build exits 1, got %d", code)
+	}
+	if !strings.Contains(out, "npm ci") || !strings.Contains(errOut, "3 lines skipped") || !strings.Contains(errOut, "dep_9: failed") {
+		t.Errorf("out %q err %q", out, errOut)
+	}
+	if c := f.called("GET /v1/cloud/services/svc_1/deployments"); len(c) != 1 || !strings.Contains(c[0], "limit=1") {
+		t.Errorf("latest deployment call %v", c)
+	}
+}
+
+func TestVarsSetUnset(t *testing.T) {
+	f := newFakeAPI(t)
+	for _, k := range []string{"PUT /v1/cloud/environments/env_1/variables/A", "PUT /v1/cloud/environments/env_1/variables/B",
+		"PUT /v1/cloud/services/svc_1/variables/TOKEN", "DELETE /v1/cloud/services/svc_1/variables/TOKEN"} {
+		f.on(k, map[string]any{"status": "ok"})
+	}
+	code, out, errOut := f.dcloud(t, "--json", "vars", "set", "A=1", "B=x=y")
+	if code != 0 {
+		t.Fatalf("exit %d: %s %s", code, out, errOut)
+	}
+	if v := f.body(t, "PUT /v1/cloud/environments/env_1/variables/B", 0)["value"]; v != "x=y" {
+		t.Errorf("B value %v", v)
+	}
+	if strings.Contains(out, "x=y") {
+		t.Errorf("a value was printed: %q", out)
+	}
+	if code, out, _ := f.dcloud(t, "vars", "set", "1BAD=x"); code != 1 {
+		t.Errorf("bad name: exit %d %q", code, out)
+	}
+
+	if code, _, _ := f.dcloud(t, "vars", "set", "TOKEN=s3cret", "--service", "api"); code != 0 {
+		t.Fatalf("service set exit %d", code)
+	}
+	if v := f.body(t, "PUT /v1/cloud/services/svc_1/variables/TOKEN", 0)["value"]; v != "s3cret" {
+		t.Errorf("TOKEN value %v", v)
+	}
+
+	// unset asks first: without --yes (agent mode) it refuses and deletes nothing
+	if code, _, _ := f.dcloud(t, "vars", "unset", "TOKEN", "--service", "api"); code != 2 || len(f.called("DELETE")) != 0 {
+		t.Errorf("unset without --yes: exit %d, calls %v", code, f.called("DELETE"))
+	}
+	if code, _, _ := f.dcloud(t, "--yes", "vars", "unset", "TOKEN", "--service", "api"); code != 0 || len(f.called("DELETE /v1/cloud/services/svc_1/variables/TOKEN")) != 1 {
+		t.Errorf("unset: exit %d", code)
+	}
+}
+
+func TestVarsImportAndPull(t *testing.T) {
+	f := newFakeAPI(t)
+	f.on("POST /v1/cloud/environments/env_1/variables/batch", map[string]any{"status": "ok"})
+	f.on("POST /v1/cloud/services/svc_1/variables/reveal", map[string]any{"variables": []any{
+		map[string]any{"name": "PLAIN", "value": "abc"}, map[string]any{"name": "MULTI", "value": "a \"b\"\nc"}}})
+	dir := t.TempDir()
+	envFile := filepath.Join(dir, "in.env")
+	_ = os.WriteFile(envFile, []byte("# comment\nexport A=1 # note\nB='lit $x'\nC=\"q\\n\"\n"), 0o600)
+	if code, _, e := f.dcloud(t, "vars", "import", envFile, "--service", "api"); code != 0 {
+		t.Fatalf("import exit %d: %s", code, e)
+	}
+	changes, _ := f.body(t, "POST /v1/cloud/environments/env_1/variables/batch", 0)["changes"].([]any)
+	got := map[string]string{}
+	for _, c := range changes {
+		m := c.(map[string]any)
+		if m["svc"] != "svc_1" {
+			t.Errorf("change without svc: %v", m)
+		}
+		got[m["name"].(string)] = m["value"].(string)
+	}
+	if got["A"] != "1" || got["B"] != "lit $x" || got["C"] != "q\n" || len(got) != 3 {
+		t.Errorf("parsed %q", got)
+	}
+
+	out := filepath.Join(dir, ".env")
+	_ = os.WriteFile(out, []byte("old"), 0o644)
+	if code, _, _ := f.dcloud(t, "vars", "pull", out, "--service", "api"); code != 1 {
+		t.Errorf("pull over a file without --yes: exit %d", code)
+	}
+	code, stdout, _ := f.dcloud(t, "--yes", "--json", "vars", "pull", out, "--service", "api")
+	if code != 0 || strings.Contains(stdout, "abc") {
+		t.Fatalf("pull exit %d %q", code, stdout)
+	}
+	st, _ := os.Stat(out)
+	if st.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v", st.Mode().Perm())
+	}
+	fh, _ := os.Open(out)
+	back, err := parseDotenv(fh)
+	fh.Close()
+	if err != nil || back["PLAIN"] != "abc" || back["MULTI"] != "a \"b\"\nc" {
+		t.Errorf("round trip %q %v", back, err)
+	}
+}
+
+func TestVolumeCreate(t *testing.T) {
+	f := newFakeAPI(t)
+	f.on("POST /v1/cloud/environments/env_1/volumes", func(r *http.Request) (int, any) {
+		return 201, map[string]any{"vol": "vol_1", "name": "data", "size_bytes": 10 << 30, "state": "creating"}
+	})
+	code, out, e := f.dcloud(t, "--json", "volume", "create", "data", "--size", "10Gi")
+	if code != 0 || !strings.Contains(out, `"vol":"vol_1"`) {
+		t.Fatalf("exit %d %q %q", code, out, e)
+	}
+	b := f.body(t, "POST /v1/cloud/environments/env_1/volumes", 0)
+	if b["name"] != "data" || b["size_bytes"] != float64(10<<30) {
+		t.Errorf("body %v", b)
+	}
+	if code, _, _ := f.dcloud(t, "volume", "create", "data"); code != 1 {
+		t.Errorf("no size: exit %d", code)
+	}
+	if code, _, _ := f.dcloud(t, "volume", "create", "data", "--size", "512Mi"); code != 1 {
+		t.Errorf("not whole Gi: exit %d", code)
+	}
+
+	f.on("GET /v1/cloud/environments/env_1/volumes", map[string]any{"volumes": []any{map[string]any{"vol": "vol_1", "name": "data", "state": "ready"}}})
+	f.on("POST /v1/cloud/volumes/vol_1/attachments", map[string]any{"vol": "vol_1", "svc": "svc_1", "needs_redeploy": true})
+	if code, _, e := f.dcloud(t, "volume", "attach", "data", "api", "/data"); code != 0 {
+		t.Fatalf("attach exit %d %s", code, e)
+	}
+	if b := f.body(t, "POST /v1/cloud/volumes/vol_1/attachments", 0); b["svc"] != "svc_1" || b["mount_path"] != "/data" {
+		t.Errorf("attach body %v", b)
+	}
+}
+
+func TestDomainVerifyFindsID(t *testing.T) {
+	f := newFakeAPI(t)
+	f.on("GET /v1/cloud/services/svc_1/endpoints", map[string]any{"endpoints": []any{
+		map[string]any{"id": "ep_1", "type": "public_http", "address": "api-x.dispracloud.app"},
+		map[string]any{"id": "dom_7", "type": "public_http", "address": "api.acme.com", "custom": true}}})
+	f.on("POST /v1/cloud/domains/dom_7/verify", map[string]any{"dom": "dom_7", "domain": "api.acme.com", "status": "pending_dns",
+		"records": []any{map[string]any{"type": "CNAME", "name": "api.acme.com", "value": "x.global.dispracloud.app", "ok": false}}})
+	code, out, e := f.dcloud(t, "domain", "verify", "https://API.acme.com/")
+	if code != 0 || !strings.Contains(out, "CNAME") || !strings.Contains(out, "missing") {
+		t.Fatalf("exit %d out %q err %q", code, out, e)
+	}
+	if code, _, _ := f.dcloud(t, "domain", "verify", "nope.example.com"); code != 1 {
+		t.Errorf("unknown domain exit %d", code)
+	}
+}
+
+func TestPlanApply(t *testing.T) {
+	f := newFakeAPI(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "dispra.yaml")
+	_ = os.WriteFile(file, []byte("services:\n  api:\n    replicas: 2\n"), 0o644)
+	plan := map[string]any{"plan_hash": "pln_1", "changes": []any{map[string]any{"action": "update", "kind": "service", "target": "api",
+		"fields": []any{map[string]any{"field": "replicas", "from": 1, "to": 2}}}}, "unmanaged": []any{"worker"}, "warnings": []any{}}
+	f.on("POST /v1/cloud/environments/env_1/config/plan", plan)
+	f.on("POST /v1/cloud/environments/env_1/config/apply", map[string]any{"plan_hash": "pln_1",
+		"applied": plan["changes"], "deployments": []any{map[string]any{"service": "api", "svc": "svc_1", "dep": "dep_2"}}})
+
+	code, out, e := f.dcloud(t, "plan", "-f", file, "--prune")
+	if code != 0 || !strings.Contains(out, "~ update service api") || !strings.Contains(out, "replicas: 1 -> 2") || !strings.Contains(out, "worker") {
+		t.Fatalf("plan exit %d out %q err %q", code, out, e)
+	}
+	b := f.body(t, "POST /v1/cloud/environments/env_1/config/plan", 0)
+	if b["prune"] != true || b["config"].(map[string]any)["services"] == nil {
+		t.Errorf("plan body %v", b)
+	}
+
+	// --json without --yes: one refusal that carries the plan; nothing applied
+	code, out, _ = f.dcloud(t, "--json", "apply", "-f", file)
+	if code != 2 || strings.Count(out, "\n") != 1 || !strings.Contains(out, `"confirmation_required"`) || !strings.Contains(out, `"pln_1"`) || len(f.called("POST /v1/cloud/environments/env_1/config/apply")) != 0 {
+		t.Fatalf("apply without --yes: exit %d %q", code, out)
+	}
+
+	code, out, e = f.dcloud(t, "--json", "--yes", "apply", "-f", file, "--no-deploy")
+	if code != 0 || !strings.Contains(out, `"dep_2"`) {
+		t.Fatalf("apply exit %d %q %q", code, out, e)
+	}
+	a := f.body(t, "POST /v1/cloud/environments/env_1/config/apply", 0)
+	if a["plan_hash"] != "pln_1" || a["deploy"] != false || a["prune"] != false {
+		t.Errorf("apply body %v", a)
+	}
+
+	// a stale plan is the server's refusal, shown as it is
+	f.on("POST /v1/cloud/environments/env_1/config/apply", func(*http.Request) (int, any) { return 409, map[string]any{"plan": plan} })
+	if code, _, _ := f.dcloud(t, "--yes", "apply", "-f", file); code != 1 {
+		t.Errorf("stale apply exit %d", code)
+	}
+}
+
+func TestConfigValidateAndExport(t *testing.T) {
+	dir := t.TempDir()
+	good, bad := filepath.Join(dir, "good.yaml"), filepath.Join(dir, "bad.yaml")
+	_ = os.WriteFile(good, []byte("services:\n  api: {}\n"), 0o644)
+	_ = os.WriteFile(bad, []byte("services:\n  api:\n    replicaz: 2\n"), 0o644)
+	f := newFakeAPI(t)
+	if code, _, _ := f.dcloud(t, "config", "validate", "-f", good); code != 0 {
+		t.Errorf("good file exit %d", code)
+	}
+	if code, _, e := f.dcloud(t, "config", "validate", "-f", bad); code != 1 || !strings.Contains(e, "replicaz") {
+		t.Errorf("bad file exit %d %q", code, e)
+	}
+	if len(f.called("")) != 0 {
+		t.Errorf("validate called the API: %v", f.called(""))
+	}
+	f.on("GET /v1/cloud/environments/env_1/config", map[string]any{"config": map[string]any{"project": "prj_1", "environment": "production",
+		"services": map[string]any{"api": map[string]any{"replicas": 2}}}})
+	code, out, _ := f.dcloud(t, "config", "export")
+	if code != 0 || !strings.Contains(out, "environment: production") || !strings.Contains(out, "replicas: 2") {
+		t.Errorf("export exit %d %q", code, out)
+	}
+}
+
+func TestConsoleURL(t *testing.T) {
+	u, err := consoleURL("wss://core.example/v1/console/connect?token=t%2B1", 120, 40, 2)
+	if err != nil || u != "wss://core.example/v1/console/connect?cols=120&rows=40&slot=2&token=t%2B1" {
+		t.Errorf("%q %v", u, err)
+	}
+	if _, err := consoleURL("https://core.example/x", 0, 0, -1); err == nil {
+		t.Error("an https address was taken")
+	}
+}

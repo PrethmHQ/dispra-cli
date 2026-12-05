@@ -34,7 +34,7 @@ func TestClientSendsUserAgent(t *testing.T) {
 	}))
 	defer s.Close()
 	c, _ := New(s.URL)
-	c.UserAgent = "dispra-cli/dev (agent=none; skill=none)"
+	c.UserAgent = "dcloud/dev (agent=none; skill=none)"
 	var out struct{ N int }
 	if err := c.Do(context.Background(), "GET", "/x", nil, &out, "tok"); err != nil {
 		t.Fatal(err)

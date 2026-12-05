@@ -1,0 +1,242 @@
+// Package dconfig reads dispra.yaml: the environment of a project as a file. The server plans and applies it
+// (POST /v1/cloud/environments/{env}/config/plan|apply); this package only reads the YAML, refuses unknown keys with their line, and turns
+// it into the JSON the server takes. The full rules are the server's (and schema.json for editors).
+package dconfig
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+const FileName = "dispra.yaml"
+
+// The shape of the file, for strict reading (unknown keys are refused). Sizes stay as written: the server reads 1Gi, 500m, 0.5.
+type file struct {
+	Project     string              `yaml:"project"`
+	Environment string              `yaml:"environment"`
+	Groups      []string            `yaml:"groups"`
+	Variables   map[string]string   `yaml:"variables"`
+	Services    map[string]*service `yaml:"services"`
+	Volumes     map[string]*volume  `yaml:"volumes"`
+}
+
+type service struct {
+	Source *struct {
+		Repo       string   `yaml:"repo"`
+		Branch     string   `yaml:"branch"`
+		RootDir    string   `yaml:"root_dir"`
+		WatchPaths []string `yaml:"watch_paths"`
+		Image      string   `yaml:"image"`
+		Path       string   `yaml:"path"` // a folder next to dispra.yaml that `dcloud deploy` uploads
+		Template   string   `yaml:"template"`
+	} `yaml:"source"`
+	Group string `yaml:"group"`
+	Build *struct {
+		Command    string `yaml:"command"`
+		Builder    string `yaml:"builder"`
+		Dockerfile string `yaml:"dockerfile"`
+	} `yaml:"build"`
+	Start *struct {
+		Command string `yaml:"command"`
+		Port    int    `yaml:"port"`
+	} `yaml:"start"`
+	Health *struct {
+		Path             string `yaml:"path"`
+		Port             int    `yaml:"port"`
+		StartPeriodS     int    `yaml:"start_period_s"`
+		IntervalS        int    `yaml:"interval_s"`
+		TimeoutS         int    `yaml:"timeout_s"`
+		FailureThreshold int    `yaml:"failure_threshold"`
+		RestartAfter     int    `yaml:"restart_after"`
+	} `yaml:"health"`
+	Restart *struct {
+		Policy string `yaml:"policy"`
+		Max    int    `yaml:"max"`
+	} `yaml:"restart"`
+	Size *struct {
+		CPU    any `yaml:"cpu"`
+		Memory any `yaml:"memory"`
+		Disk   any `yaml:"disk"`
+	} `yaml:"size"`
+	Replicas  int               `yaml:"replicas"`
+	Regions   map[string]int    `yaml:"regions"`
+	Variables map[string]string `yaml:"variables"`
+	Domains   []string          `yaml:"domains"`
+	Volumes   map[string]string `yaml:"volumes"`
+}
+
+type volume struct {
+	Size    any `yaml:"size"`
+	Backups *struct {
+		Every string `yaml:"every"`
+		Keep  int    `yaml:"keep"`
+		Off   bool   `yaml:"off"`
+	} `yaml:"backups"`
+}
+
+// Find is the dispra.yaml at or above dir.
+func Find(dir string) (string, error) {
+	for d := dir; ; {
+		p := filepath.Join(d, FileName)
+		if _, err := os.Stat(p); err == nil {
+			return p, nil
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return "", fmt.Errorf("no %s here or in a folder above (write one, or run dcloud config export > %s)", FileName, FileName)
+		}
+		d = parent
+	}
+}
+
+// Load reads the file at path: checked for unknown keys, then as JSON for the server.
+func Load(path string) (json.RawMessage, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return Parse(raw)
+}
+
+// Parse checks YAML text and turns it into JSON.
+func Parse(raw []byte) (json.RawMessage, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	dec.KnownFields(true)
+	var f file
+	if err := dec.Decode(&f); err != nil {
+		if errors.Is(err, errEOF) || strings.Contains(err.Error(), "EOF") {
+			return nil, errors.New("the file is empty")
+		}
+		return nil, fmt.Errorf("%s: %s", FileName, strings.TrimPrefix(err.Error(), "yaml: "))
+	}
+	var generic any
+	if err := yaml.Unmarshal(raw, &generic); err != nil {
+		return nil, err
+	}
+	b, err := json.Marshal(jsonable(generic))
+	if err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+var errEOF = errors.New("EOF")
+
+// jsonable turns YAML maps (any keys) into JSON objects (string keys).
+func jsonable(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, x := range t {
+			t[k] = jsonable(x)
+		}
+		return t
+	case map[any]any:
+		m := map[string]any{}
+		for k, x := range t {
+			m[fmt.Sprint(k)] = jsonable(x)
+		}
+		return m
+	case []any:
+		for i, x := range t {
+			t[i] = jsonable(x)
+		}
+		return t
+	}
+	return v
+}
+
+// ToYAML writes a config (as the server exports it) as dispra.yaml text, keys in the file's order.
+func ToYAML(cfg map[string]any) ([]byte, error) {
+	var buf bytes.Buffer
+	buf.WriteString("# dispra.yaml: this environment as a file. dcloud plan shows what applying it changes; dcloud apply applies it.\n")
+	buf.WriteString("# Values of variables are never exported: \"${{ secret }}\" keeps a variable as it is. Write a value to manage it here.\n")
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(ordered(cfg, []string{"project", "environment", "groups", "variables", "services", "volumes"})); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+var serviceOrder = []string{"source", "group", "build", "start", "health", "restart", "size", "replicas", "regions", "variables", "domains", "volumes"}
+
+// ordered builds a yaml.Node mapping with the given keys first (then the rest sorted by the encoder's order of a map).
+func ordered(m map[string]any, first []string) *yaml.Node {
+	n := &yaml.Node{Kind: yaml.MappingNode}
+	add := func(k string, v any) {
+		var val yaml.Node
+		switch k {
+		case "services":
+			val = yaml.Node{Kind: yaml.MappingNode}
+			svcs, _ := v.(map[string]any)
+			for _, name := range sortedKeys(svcs) {
+				s, _ := svcs[name].(map[string]any)
+				val.Content = append(val.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: name}, ordered(s, serviceOrder))
+			}
+		default:
+			_ = val.Encode(v)
+			if val.Kind == yaml.MappingNode || val.Kind == yaml.SequenceNode {
+				if len(val.Content) <= 8 && flowable(v) {
+					val.Style = yaml.FlowStyle
+				}
+			}
+		}
+		n.Content = append(n.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: k}, &val)
+	}
+	seen := map[string]bool{}
+	for _, k := range first {
+		if v, ok := m[k]; ok && v != nil {
+			add(k, v)
+			seen[k] = true
+		}
+	}
+	for _, k := range sortedKeys(m) {
+		if !seen[k] && m[k] != nil {
+			add(k, m[k])
+		}
+	}
+	return n
+}
+
+// flowable: a small map or list of scalars reads best on one line ({ repo: acme/api, branch: main }).
+func flowable(v any) bool {
+	switch t := v.(type) {
+	case map[string]any:
+		for _, x := range t {
+			switch x.(type) {
+			case map[string]any, []any:
+				return false
+			}
+		}
+		return true
+	case []any:
+		for _, x := range t {
+			switch x.(type) {
+			case map[string]any, []any:
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func sortedKeys(m map[string]any) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	for i := 1; i < len(out); i++ {
+		for j := i; j > 0 && out[j] < out[j-1]; j-- {
+			out[j], out[j-1] = out[j-1], out[j]
+		}
+	}
+	return out
+}

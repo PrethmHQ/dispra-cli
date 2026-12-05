@@ -10,7 +10,7 @@ import (
 )
 
 // pending is a started but unfinished device grant, kept in dir/pending.json
-// (0600) so a later `dispra login` polls the same grant. Callers hold the lock.
+// (0600) so a later `dcloud login` polls the same grant. Callers hold the lock.
 type pending struct {
 	Origin     string    `json:"origin"`
 	DeviceCode string    `json:"device_code"`

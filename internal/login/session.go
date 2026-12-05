@@ -68,7 +68,7 @@ func Whoami(ctx context.Context, p out.Printer, c api.Client, s creds.Store) int
 func sessionErr(p out.Printer, err error) int {
 	switch {
 	case errors.Is(err, creds.ErrLoginRequired):
-		return notSignedIn(p, "Not signed in. Run `dispra login`.")
+		return notSignedIn(p, "Not signed in. Run `dcloud login`.")
 	case errors.Is(err, creds.ErrKeychainUnavailable):
 		return p.Refuse(out.Refusal{Status: "refused", Code: "keychain_unavailable", Message: err.Error()})
 	}

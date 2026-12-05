@@ -131,7 +131,7 @@ func poll(ctx context.Context, p out.Printer, c api.Client, s creds.Store, o Opt
 			return p.Refuse(out.Refusal{Status: "refused", Code: "access_denied", Message: "Login was denied."})
 		case errors.As(err, &ae) && ae.Code == "expired_token":
 			clearPending(o.Dir)
-			return p.Refuse(loginRequired("The login link expired. Run `dispra login` again."))
+			return p.Refuse(loginRequired("The login link expired. Run `dcloud login` again."))
 		case errors.As(err, &ae) && ae.Status == 429:
 			if ae.RetryAfter > 0 {
 				wait = ae.RetryAfter
@@ -151,7 +151,7 @@ func poll(ctx context.Context, p out.Printer, c api.Client, s creds.Store, o Opt
 		return p.Refuse(linkRefusal(pg))
 	}
 	clearPending(o.Dir)
-	return p.Refuse(loginRequired("The login link expired. Run `dispra login` again."))
+	return p.Refuse(loginRequired("The login link expired. Run `dcloud login` again."))
 }
 
 func finish(ctx context.Context, p out.Printer, s creds.Store, o Options, pg pending, t creds.Tokens) int {
