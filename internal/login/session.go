@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 
-	"github.com/PrethmHQ/dispra-cli/internal/api"
-	"github.com/PrethmHQ/dispra-cli/internal/creds"
-	"github.com/PrethmHQ/dispra-cli/internal/out"
+	"github.com/DispraLabs/dispra-cli/internal/api"
+	"github.com/DispraLabs/dispra-cli/internal/creds"
+	"github.com/DispraLabs/dispra-cli/internal/out"
 )
 
 var roleRank = map[string]int{"viewer": 1, "developer": 2, "admin": 3, "owner": 3}

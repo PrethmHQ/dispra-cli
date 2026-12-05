@@ -7,8 +7,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/PrethmHQ/dispra-cli/internal/dconfig"
-	"github.com/PrethmHQ/dispra-cli/internal/out"
+	"github.com/DispraLabs/dispra-cli/internal/dconfig"
+	"github.com/DispraLabs/dispra-cli/internal/out"
 )
 
 type fieldChange struct {

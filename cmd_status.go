@@ -8,8 +8,8 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/PrethmHQ/dispra-cli/internal/link"
-	"github.com/PrethmHQ/dispra-cli/internal/out"
+	"github.com/DispraLabs/dispra-cli/internal/link"
+	"github.com/DispraLabs/dispra-cli/internal/out"
 )
 
 func refusal(code, msg string) out.Refusal {

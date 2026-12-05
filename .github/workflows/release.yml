@@ -1,5 +1,5 @@
 # A tag v* (git tag v0.1.0 && git push origin v0.1.0) builds and publishes dcloud: the GitHub release with every platform's archive
-# and checksums.txt, plus dcloud.rb, the Homebrew formula PrethmHQ/homebrew-tap copies from the latest release.
+# and checksums.txt, plus dcloud.rb, the Homebrew formula DispraLabs/homebrew-tap copies from the latest release.
 name: release
 
 on:

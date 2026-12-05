@@ -20,7 +20,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/PrethmHQ/dispra-cli/internal/api"
+	"github.com/DispraLabs/dispra-cli/internal/api"
 )
 
 // Client calls /v1/cloud/* on Base with a bearer.

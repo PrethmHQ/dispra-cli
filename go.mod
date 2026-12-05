@@ -1,4 +1,4 @@
-module github.com/PrethmHQ/dispra-cli
+module github.com/DispraLabs/dispra-cli
 
 go 1.26.1
 

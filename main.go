@@ -14,9 +14,9 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/PrethmHQ/dispra-cli/internal/agent"
-	"github.com/PrethmHQ/dispra-cli/internal/api"
-	"github.com/PrethmHQ/dispra-cli/internal/out"
+	"github.com/DispraLabs/dispra-cli/internal/agent"
+	"github.com/DispraLabs/dispra-cli/internal/api"
+	"github.com/DispraLabs/dispra-cli/internal/out"
 )
 
 var version = "dev" // set with -ldflags "-X main.version=..."

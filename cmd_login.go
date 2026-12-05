@@ -8,10 +8,10 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/PrethmHQ/dispra-cli/internal/api"
-	"github.com/PrethmHQ/dispra-cli/internal/creds"
-	"github.com/PrethmHQ/dispra-cli/internal/login"
-	"github.com/PrethmHQ/dispra-cli/internal/out"
+	"github.com/DispraLabs/dispra-cli/internal/api"
+	"github.com/DispraLabs/dispra-cli/internal/creds"
+	"github.com/DispraLabs/dispra-cli/internal/login"
+	"github.com/DispraLabs/dispra-cli/internal/out"
 )
 
 // session builds the API client and credential store shared by login, whoami

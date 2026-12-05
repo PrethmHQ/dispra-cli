@@ -5,7 +5,7 @@ import (
 	"os"
 	"os/signal"
 
-	"github.com/PrethmHQ/dispra-cli/internal/login"
+	"github.com/DispraLabs/dispra-cli/internal/login"
 )
 
 func cmdLogout(env Env, _ []string) int {

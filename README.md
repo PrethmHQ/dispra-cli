@@ -6,7 +6,7 @@ The Dispra Cloud CLI, for people and for AI agents (Claude Code, Cursor). Docs: 
 
 Homebrew (macOS, Linux):
 
-    brew install prethmhq/tap/dcloud
+    brew install dispralabs/tap/dcloud
 
 Install script (macOS, Linux):
 
@@ -18,7 +18,7 @@ with `DCLOUD_INSTALL_DIR=...`:
 
     curl -fsSL https://dispralabs.com/downloads/dcloud-cli.sh | DCLOUD_VERSION=0.1.0 sh
 
-Windows: download `dcloud_windows_amd64.zip` (or `_arm64`) from the [latest release](https://github.com/PrethmHQ/dispra-cli/releases/latest)
+Windows: download `dcloud_windows_amd64.zip` (or `_arm64`) from the [latest release](https://github.com/DispraLabs/dispra-cli/releases/latest)
 and put `dcloud.exe` on your `PATH`.
 
 Upgrade with `brew upgrade dcloud`, or run the script again.
@@ -51,10 +51,10 @@ This repository is also a Claude Code plugin marketplace. The `dcloud` plugin ad
 workflow (install, sign-in, the deploy loop, logs, variables, domains, safety) without being told, plus `/dcloud:deploy [service]`
 and `/dcloud:logs [service] [search]`. In Claude Code:
 
-    /plugin marketplace add PrethmHQ/dispra-cli
+    /plugin marketplace add DispraLabs/dispra-cli
     /plugin install dcloud@dispra
 
-From a terminal: `claude plugin marketplace add PrethmHQ/dispra-cli && claude plugin install dcloud@dispra`. Update it with
+From a terminal: `claude plugin marketplace add DispraLabs/dispra-cli && claude plugin install dcloud@dispra`. Update it with
 `/plugin marketplace update dispra`.
 
 ## Agent contract
@@ -81,7 +81,7 @@ From a terminal: `claude plugin marketplace add PrethmHQ/dispra-cli && claude pl
 ## Release
 
 Push a tag: `git tag v0.2.0 && git push origin v0.2.0`. The release workflow (GoReleaser) builds every platform, publishes the
-GitHub release with `checksums.txt`, and attaches the Homebrew formula (`dcloud.rb`), which [PrethmHQ/homebrew-tap](https://github.com/PrethmHQ/homebrew-tap) copies within 30 minutes (or run its `sync` workflow).
+GitHub release with `checksums.txt`, and attaches the Homebrew formula (`dcloud.rb`), which [DispraLabs/homebrew-tap](https://github.com/DispraLabs/homebrew-tap) copies within 30 minutes (or run its `sync` workflow).
 
 The plugin's `version` in `plugins/dcloud/.claude-plugin/plugin.json` pins what Claude Code installs: raise it when the plugin
 changes (validate with `claude plugin validate .` and `claude plugin validate plugins/dcloud`).

@@ -11,11 +11,11 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/PrethmHQ/dispra-cli/internal/api"
-	"github.com/PrethmHQ/dispra-cli/internal/cloud"
-	"github.com/PrethmHQ/dispra-cli/internal/creds"
-	"github.com/PrethmHQ/dispra-cli/internal/link"
-	"github.com/PrethmHQ/dispra-cli/internal/out"
+	"github.com/DispraLabs/dispra-cli/internal/api"
+	"github.com/DispraLabs/dispra-cli/internal/cloud"
+	"github.com/DispraLabs/dispra-cli/internal/creds"
+	"github.com/DispraLabs/dispra-cli/internal/link"
+	"github.com/DispraLabs/dispra-cli/internal/out"
 )
 
 // App is a command's working state: the API client, and (once resolved) the project and environment it works in.

@@ -8,9 +8,9 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/PrethmHQ/dispra-cli/internal/api"
-	"github.com/PrethmHQ/dispra-cli/internal/creds"
-	"github.com/PrethmHQ/dispra-cli/internal/out"
+	"github.com/DispraLabs/dispra-cli/internal/api"
+	"github.com/DispraLabs/dispra-cli/internal/creds"
+	"github.com/DispraLabs/dispra-cli/internal/out"
 )
 
 type Options struct {

@@ -1,6 +1,6 @@
 # dcloud releases: a tag v* builds every platform and publishes a GitHub release with checksums and the Homebrew formula (dcloud.rb,
-# written here and attached by the release workflow). PrethmHQ/homebrew-tap copies dcloud.rb from the latest release
-# (brew install prethmhq/tap/dcloud): the org allows no deploy keys, so nothing here pushes to another repo. The install script (https://dispralabs.com/downloads/dcloud-cli.sh)
+# written here and attached by the release workflow). DispraLabs/homebrew-tap copies dcloud.rb from the latest release
+# (brew install dispralabs/tap/dcloud): the org allows no deploy keys, so nothing here pushes to another repo. The install script (https://dispralabs.com/downloads/dcloud-cli.sh)
 # downloads releases/latest/download/dcloud_<os>_<arch>.tar.gz and checks it against checksums.txt, so the archive names carry no
 # version.
 version: 2
@@ -51,7 +51,7 @@ changelog:
 
 release:
   github:
-    owner: PrethmHQ
+    owner: DispraLabs
     name: dispra-cli
   name_template: "dcloud {{ .Version }}"
   footer: |
@@ -59,7 +59,7 @@ release:
 
     Homebrew (macOS, Linux):
 
-        brew install prethmhq/tap/dcloud
+        brew install dispralabs/tap/dcloud
 
     Install script (macOS, Linux):
 
@@ -73,7 +73,7 @@ brews:
     # Written to dist/homebrew/Formula/dcloud.rb, not pushed: the release workflow attaches it to the release.
     skip_upload: true
     repository:
-      owner: PrethmHQ
+      owner: DispraLabs
       name: homebrew-tap
     directory: Formula
     homepage: https://docs.dispralabs.com

@@ -13,10 +13,10 @@ billing and making developer keys happen on the dashboard (https://cloud.dispral
 
 Run `dcloud --version`. If the command is missing, install it (ask the person first if you are on their own machine):
 
-- macOS or Linux with Homebrew: `brew install prethmhq/tap/dcloud`
+- macOS or Linux with Homebrew: `brew install dispralabs/tap/dcloud`
 - macOS or Linux without Homebrew: `curl -fsSL https://dispralabs.com/downloads/dcloud-cli.sh | sh`
   (installs to `/usr/local/bin`, or `~/.local/bin` when that isn't writable; `DCLOUD_INSTALL_DIR=...` picks the folder)
-- Windows: download `dcloud_windows_amd64.zip` (or `_arm64`) from https://github.com/PrethmHQ/dispra-cli/releases/latest and
+- Windows: download `dcloud_windows_amd64.zip` (or `_arm64`) from https://github.com/DispraLabs/dispra-cli/releases/latest and
   put `dcloud.exe` on the `PATH`.
 
 ## 2. Call it the agent way

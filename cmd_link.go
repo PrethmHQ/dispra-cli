@@ -5,7 +5,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/PrethmHQ/dispra-cli/internal/link"
+	"github.com/DispraLabs/dispra-cli/internal/link"
 )
 
 type projectItem struct {

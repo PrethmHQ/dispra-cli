@@ -9,8 +9,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/PrethmHQ/dispra-cli/internal/dconfig"
-	"github.com/PrethmHQ/dispra-cli/internal/pack"
+	"github.com/DispraLabs/dispra-cli/internal/dconfig"
+	"github.com/DispraLabs/dispra-cli/internal/pack"
 	"gopkg.in/yaml.v3"
 )
 

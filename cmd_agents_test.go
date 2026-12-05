@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/PrethmHQ/dispra-cli/internal/link"
+	"github.com/DispraLabs/dispra-cli/internal/link"
 )
 
 // agentsRun runs dcloud with no sign-in in dir (a repository root: it has .git).

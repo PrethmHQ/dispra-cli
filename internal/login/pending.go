@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/PrethmHQ/dispra-cli/internal/creds"
+	"github.com/DispraLabs/dispra-cli/internal/creds"
 )
 
 // pending is a started but unfinished device grant, kept in dir/pending.json

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/PrethmHQ/dispra-cli/internal/cloud"
+	"github.com/DispraLabs/dispra-cli/internal/cloud"
 )
 
 const maxLogLines = 750 // the API's largest tail and page

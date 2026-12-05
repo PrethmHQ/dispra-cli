@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/PrethmHQ/dispra-cli/internal/api"
+	"github.com/DispraLabs/dispra-cli/internal/api"
 )
 
 const refreshWindow = 60 * time.Second

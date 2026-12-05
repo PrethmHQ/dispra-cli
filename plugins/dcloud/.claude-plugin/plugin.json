@@ -1,6 +1,6 @@
 {
   "name": "dcloud",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "displayName": "Dispra Cloud",
   "description": "Deploy, read logs, and manage variables and domains on Dispra Cloud with dcloud, the Dispra Cloud CLI.",
   "author": {
@@ -8,7 +8,7 @@
     "url": "https://dispralabs.com"
   },
   "homepage": "https://docs.dispralabs.com",
-  "repository": "https://github.com/PrethmHQ/dispra-cli",
+  "repository": "https://github.com/DispraLabs/dispra-cli",
   "keywords": [
     "dispra",
     "dcloud",
