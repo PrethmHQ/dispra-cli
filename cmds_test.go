@@ -368,3 +368,17 @@ func TestConsoleURL(t *testing.T) {
 		t.Error("an https address was taken")
 	}
 }
+
+// dispra.yaml's project: and environment: are the target when no flag names one; flags still win.
+func TestTargetFromFile(t *testing.T) {
+	cfg := []byte(`{"project":"prj_f","environment":"staging","services":{}}`)
+	if e := targetFromFile(Env{}, cfg); e.Project != "prj_f" || e.Env != "staging" {
+		t.Fatalf("from the file: %+v", e.Common)
+	}
+	if e := targetFromFile(Env{Common: Common{Project: "prj_x", Env: "dev"}}, cfg); e.Project != "prj_x" || e.Env != "dev" {
+		t.Fatalf("flags win: %+v", e.Common)
+	}
+	if e := targetFromFile(Env{}, []byte(`{"services":{}}`)); e.Project != "" || e.Env != "" {
+		t.Fatalf("a file without them leaves the link to decide: %+v", e.Common)
+	}
+}
