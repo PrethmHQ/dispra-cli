@@ -39,3 +39,18 @@ func TestUsageErrors(t *testing.T) {
 		t.Errorf("-h exit %d", code)
 	}
 }
+
+func TestVersion(t *testing.T) {
+	version = "1.2.3"
+	defer func() { version = "dev" }()
+	for _, args := range [][]string{{"--version"}, {"version"}} {
+		var o, e bytes.Buffer
+		if code := runWith(args, &o, &e, strings.NewReader(""), func(string) string { return "" }, false); code != 0 || o.String() != "dcloud 1.2.3\n" {
+			t.Fatalf("%v: code %d out %q err %q", args, code, o.String(), e.String())
+		}
+	}
+	var o, e bytes.Buffer
+	if runWith([]string{"--json", "--version"}, &o, &e, strings.NewReader(""), func(string) string { return "" }, false); !strings.Contains(o.String(), `"version":"1.2.3"`) {
+		t.Fatalf("json: %q", o.String())
+	}
+}

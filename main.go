@@ -68,7 +68,7 @@ var commands map[string]command
 func init() {
 	commands = map[string]command{
 		"version": {"version", "print the version", func(*flag.FlagSet) func(Env, []string) int {
-			return func(env Env, _ []string) int { env.P.Result(map[string]string{"version": version}); return 0 }
+			return func(env Env, _ []string) int { return printVersion(env.P) }
 		}},
 		"login":        {"login [--no-browser]", "sign in through the browser (device login)", loginFlags},
 		"whoami":       {"whoami", "who this sign-in is", noFlags(cmdWhoami)},
@@ -119,6 +119,16 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "\nSign in with `dcloud login`, or set DCLOUD_TOKEN to a project key (CI). Link a folder with `dcloud link`.")
 }
 
+// printVersion: "dcloud 0.1.0" for a person, {"version":"0.1.0"} with --json.
+func printVersion(p out.Printer) int {
+	if p.JSON {
+		p.Result(map[string]string{"version": version})
+		return 0
+	}
+	fmt.Fprintf(p.Out, "dcloud %s\n", version)
+	return 0
+}
+
 func run(args []string, stdout, stderr io.Writer) int {
 	return runWith(args, stdout, stderr, os.Stdin, os.Getenv, stdinIsTTY())
 }
@@ -128,8 +138,12 @@ func runWith(args []string, stdout, stderr io.Writer, stdin io.Reader, getenv fu
 	pre := flag.NewFlagSet("dcloud", flag.ContinueOnError)
 	pre.SetOutput(stderr)
 	commonFlags(pre, &c)
+	showVersion := pre.Bool("version", false, "print the version")
 	if err := pre.Parse(args); err != nil {
 		return parseFail(err, args, stdout, stderr)
+	}
+	if *showVersion {
+		return printVersion(out.Printer{JSON: c.JSON, Out: stdout, Err: stderr})
 	}
 	if pre.NArg() == 0 || pre.Arg(0) == "help" {
 		usage(stderr)

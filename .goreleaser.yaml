@@ -1,0 +1,84 @@
+# dcloud releases: a tag v* builds every platform and publishes a GitHub release with checksums and the Homebrew formula (dcloud.rb,
+# written here and attached by the release workflow). PrethmHQ/homebrew-tap copies dcloud.rb from the latest release
+# (brew install prethmhq/tap/dcloud): the org allows no deploy keys, so nothing here pushes to another repo. The install script (https://dispralabs.com/downloads/dcloud-cli.sh)
+# downloads releases/latest/download/dcloud_<os>_<arch>.tar.gz and checks it against checksums.txt, so the archive names carry no
+# version.
+version: 2
+
+project_name: dcloud
+
+before:
+  hooks:
+    - go mod download
+    - go test ./...
+
+builds:
+  - id: dcloud
+    binary: dcloud
+    main: .
+    env:
+      - CGO_ENABLED=0
+    goos: [darwin, linux, windows]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: dcloud
+    ids: [dcloud]
+    name_template: "dcloud_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+changelog:
+  use: github
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+
+release:
+  github:
+    owner: PrethmHQ
+    name: dispra-cli
+  name_template: "dcloud {{ .Version }}"
+  footer: |
+    ## Install
+
+    Homebrew (macOS, Linux):
+
+        brew install prethmhq/tap/dcloud
+
+    Install script (macOS, Linux):
+
+        curl -fsSL https://dispralabs.com/downloads/dcloud-cli.sh | sh
+
+    Then `dcloud login`. Docs: https://docs.dispralabs.com
+
+brews:
+  - name: dcloud
+    ids: [dcloud]
+    # Written to dist/homebrew/Formula/dcloud.rb, not pushed: the release workflow attaches it to the release.
+    skip_upload: true
+    repository:
+      owner: PrethmHQ
+      name: homebrew-tap
+    directory: Formula
+    homepage: https://docs.dispralabs.com
+    description: Dispra Cloud CLI
+    install: |
+      bin.install "dcloud"
+    test: |
+      assert_match version.to_s, shell_output("#{bin}/dcloud --version")
