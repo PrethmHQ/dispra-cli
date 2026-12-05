@@ -97,6 +97,10 @@ func init() {
 		"plan":         {"plan [-f dispra.yaml] [--prune]", "what applying dispra.yaml would change", configFlags("plan")},
 		"apply":        {"apply [-f dispra.yaml] [--prune] [--no-deploy]", "apply dispra.yaml (shows the plan, then asks)", configFlags("apply")},
 		"config":       {"config export | validate [-f dispra.yaml]", "write the environment as dispra.yaml, or check a file", configFlags("config")},
+		"templates":    {"templates [search words] [--tag t]", "search the template Marketplace", templatesFlags},
+		"template":     {"template <slug> [--docs [path]]", "a Marketplace template: what it creates, the variables to set, its docs", templateFlags},
+		"import":       {"import <slug> [--wait]", "import a template into the environment (shows the preview, then asks)", importFlags},
+		"imports":      {"imports", "the environment's past template imports", noFlags(cmdImports)},
 		"agents":       {"agents [--print] [--claude]", "write the instructions AI agents read (AGENTS.md, CLAUDE.md)", agentsFlags},
 		"api":          {"api METHOD /v1/cloud/... [--data JSON]", "call any developer API route with this sign-in", apiFlags},
 	}

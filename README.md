@@ -31,14 +31,21 @@ Upgrade with `brew upgrade dcloud`, or run the script again.
     dcloud deploy api --wait  # deploy and follow it until it is live
     dcloud help               # every command
 
+Start from a template on the [Marketplace](https://dispralabs.com/cloud/templates):
+
+    dcloud templates postgres          # search (--tag t filters)
+    dcloud template <slug>             # what it creates and the variables you'll need to set (--docs [path] for its docs)
+    dcloud import <slug> --wait        # shows the preview, asks, imports, and follows every deployment
+    dcloud imports                     # the environment's past imports
+
 In CI, set `DCLOUD_TOKEN` to a project's developer key instead of signing in.
 
 ## AI coding agents
 
 `dcloud agents` writes the instructions Claude Code, Codex, Cursor and other agents read into the repository: a block in
 `AGENTS.md`, and an `@AGENTS.md` import in `CLAUDE.md` when the repository has one (or with `--claude`). The block tells the agent
-to call dcloud with `--json`, how to read refusals, the deploy loop (status, deploy, logs, fix), variables, domains and
-`dispra.yaml`, what not to run on production without asking, and the linked project and environment. It sits between
+to call dcloud with `--json`, how to read refusals, the deploy loop (status, deploy, logs, fix), variables, domains,
+`dispra.yaml` and importing templates, what not to run on production without asking, and the linked project and environment. It sits between
 `<!-- dcloud:start -->` and `<!-- dcloud:end -->`: running `dcloud agents` again replaces it and leaves the rest of the file alone.
 `dcloud agents --print` writes it to stdout instead. No sign-in needed.
 

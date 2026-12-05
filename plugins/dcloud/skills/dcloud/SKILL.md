@@ -1,6 +1,6 @@
 ---
 name: dcloud
-description: Work with Dispra Cloud through dcloud, the Dispra Cloud CLI. Use when the person wants to deploy a service to Dispra Cloud, check what is deployed or why a deployment failed, read build or runtime logs, set or list environment variables, add or verify a custom domain, change dispra.yaml (plan and apply), or link a repository to a Dispra project. Also use when the repository has a .dcloud/ folder, a dispra.yaml file, or an AGENTS.md or CLAUDE.md that mentions dcloud.
+description: Work with Dispra Cloud through dcloud, the Dispra Cloud CLI. Use when the person wants to deploy a service to Dispra Cloud, check what is deployed or why a deployment failed, read build or runtime logs, set or list environment variables, add or verify a custom domain, change dispra.yaml (plan and apply), start from a Marketplace template (search and import), or link a repository to a Dispra project. Also use when the repository has a .dcloud/ folder, a dispra.yaml file, or an AGENTS.md or CLAUDE.md that mentions dcloud.
 ---
 
 # Dispra Cloud with dcloud
@@ -74,7 +74,22 @@ Other deployment commands: `dcloud redeploy <service>` (the live build again, fo
   `dcloud config export` writes the current environment as one. Always run `dcloud plan --json` and read the changes before
   `dcloud apply`; `apply --prune` also deletes what the file leaves out.
 
-## 6. Safety
+## 6. Start from a template
+
+The Marketplace (https://dispralabs.com/cloud/templates) has ready-made sets of services, volumes, groups and variables that
+anyone with deploy access can import into an environment.
+
+1. `dcloud templates <search words> --json` (or `--tag <tag>`) lists them; `dcloud template <slug> --json` shows what one
+   creates and the variables you'll need to set; `dcloud template <slug> --docs` lists its docs, `--docs <path>` prints one.
+2. `dcloud import <slug> --json` answers the plan with `code: confirmation_required` (exit 2): the services and volumes it
+   creates (a taken name gets `-2`, `-3`...), groups merged into existing ones, shared variables it keeps, variables that need
+   values, and warnings. Show it to the person; after they agree, run `dcloud import <slug> --yes --wait --json`, which imports
+   and follows every deployment until it is live or failed. A `code: import_refused` answer says why it can't be imported.
+3. Set the variables that need values (`dcloud vars set KEY=value --service <service>`, or ask the person to set secrets), then
+   `dcloud redeploy <service>`. Custom domains aren't copied and volumes start empty.
+4. `dcloud imports --json` lists the environment's past imports.
+
+## 7. Safety
 
 - Never run a destructive command against production without the person's explicit say-so: `rollback`, `stop`, `scale` down,
   `vars unset`, `domain remove`, `apply --prune`, `volume restore`, or any `dcloud api DELETE ...`.

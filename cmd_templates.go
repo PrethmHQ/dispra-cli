@@ -1,0 +1,593 @@
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/DispraLabs/dispra-cli/internal/out"
+)
+
+// Templates: search and read the Marketplace (https://dispralabs.com/cloud/templates), import a template into an environment, and list
+// an environment's past imports.
+
+type listing struct {
+	Slug    string   `json:"slug"`
+	Title   string   `json:"title"`
+	Summary string   `json:"summary"`
+	Tags    []string `json:"tags"`
+	Imports int      `json:"imports"`
+	Version int      `json:"version"`
+	Creator struct {
+		Name     string `json:"name"`
+		Username string `json:"username"`
+	} `json:"creator"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+type listingDetail struct {
+	listing
+	DescriptionMD string     `json:"description_md"`
+	Docs          []tplDoc   `json:"docs"`
+	Creates       tplCreates `json:"creates"`
+}
+
+type tplDoc struct {
+	Path      string `json:"path"`
+	Title     string `json:"title"`
+	ContentMD string `json:"content_md,omitempty"`
+}
+
+type tplCreates struct {
+	Services []struct {
+		Name  string `json:"name"`
+		Group string `json:"group"`
+		Image string `json:"image"`
+		Ports []int  `json:"ports"`
+	} `json:"services"`
+	Volumes []struct {
+		Name string `json:"name"`
+		Size int64  `json:"size"`
+	} `json:"volumes"`
+	Groups         []string    `json:"groups"`
+	VariablesToSet []ownerName `json:"variables_to_set"`
+}
+
+type ownerName struct {
+	Owner string `json:"owner"`
+	Name  string `json:"name"`
+}
+
+func (o ownerName) String() string { return o.Owner + "." + o.Name }
+
+// notice is a warning or refusal of an import plan: {code, message} (a bare string is read as the message).
+type notice struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+func (n *notice) UnmarshalJSON(b []byte) error {
+	var s string
+	if json.Unmarshal(b, &s) == nil {
+		n.Message = s
+		return nil
+	}
+	type plain notice
+	return json.Unmarshal(b, (*plain)(n))
+}
+
+type renamedName struct {
+	From    string `json:"from"`
+	Name    string `json:"name"`
+	Renamed bool   `json:"renamed"`
+}
+
+// importPlan is what an import would do (the preview), or did (the import adds import, created and deployments).
+type importPlan struct {
+	Template struct {
+		Slug    string `json:"slug"`
+		Tpl     string `json:"tpl"`
+		Version int    `json:"version"`
+		Title   string `json:"title"`
+	} `json:"template"`
+	Services []renamedName `json:"services"`
+	Volumes  []renamedName `json:"volumes"`
+	Groups   []struct {
+		Name   string `json:"name"`
+		Merged bool   `json:"merged"`
+	} `json:"groups"`
+	SharedVariables []struct {
+		Name         string `json:"name"`
+		KeptExisting bool   `json:"kept_existing"`
+	} `json:"shared_variables"`
+	NeedsValues []ownerName `json:"needs_values"`
+	Warnings    []notice    `json:"warnings"`
+	Refusals    []notice    `json:"refusals"`
+	Import      string      `json:"import"`
+	Created     struct {
+		Services []struct {
+			Name string `json:"name"`
+			Svc  string `json:"svc"`
+		} `json:"services"`
+	} `json:"created"`
+	Deployments []struct {
+		Svc string `json:"svc"`
+		Dep string `json:"dep"`
+	} `json:"deployments"`
+}
+
+// decodeBoth reads an answer as its typed form (to show it) and as it came (to pass it on with --json, new fields included).
+func decodeBoth(raw json.RawMessage, typed any) map[string]any {
+	_ = json.Unmarshal(raw, typed)
+	m := map[string]any{}
+	_ = json.Unmarshal(raw, &m)
+	return m
+}
+
+// withClient opens the client without a project or environment (the Marketplace is the same for everyone).
+func withClient(env Env, fn func(a *App) error) int {
+	a, err := open(env)
+	if err != nil {
+		return exit(err)
+	}
+	defer a.close()
+	return exit(fn(a))
+}
+
+// templatesFlags: dcloud templates [search words] [--tag t] lists Marketplace templates.
+func templatesFlags(fs *flag.FlagSet) func(Env, []string) int {
+	tag := fs.String("tag", "", "only templates with this tag")
+	limit := fs.Int("limit", 0, "at most this many (default: the server's)")
+	cursor := fs.String("cursor", "", "the next page (next_cursor of the previous one)")
+	return func(env Env, args []string) int {
+		return withClient(env, func(a *App) error {
+			q := url.Values{}
+			if s := strings.TrimSpace(strings.Join(args, " ")); s != "" {
+				q.Set("q", s)
+			}
+			if *tag != "" {
+				q.Set("tag", *tag)
+			}
+			if *limit > 0 {
+				q.Set("limit", fmt.Sprint(*limit))
+			}
+			if *cursor != "" {
+				q.Set("cursor", *cursor)
+			}
+			path := "/marketplace/templates"
+			if len(q) > 0 {
+				path += "?" + q.Encode()
+			}
+			var raw json.RawMessage
+			if err := a.get(path, &raw); err != nil {
+				return err
+			}
+			var res struct {
+				Templates  []listing `json:"templates"`
+				NextCursor string    `json:"next_cursor"`
+			}
+			m := decodeBoth(raw, &res)
+			if a.JSON {
+				if m["templates"] == nil {
+					m["templates"] = []any{}
+				}
+				a.P.Result(m)
+				return nil
+			}
+			if len(res.Templates) == 0 {
+				a.say("No templates match. Browse them all at https://dispralabs.com/cloud/templates")
+				return nil
+			}
+			rows := [][]string{}
+			for _, t := range res.Templates {
+				rows = append(rows, []string{t.Slug, t.Title, fmt.Sprint(t.Imports), dash(strings.Join(t.Tags, ",")), dash(t.Summary)})
+			}
+			a.table([]string{"TEMPLATE", "TITLE", "IMPORTS", "TAGS", "SUMMARY"}, rows)
+			if res.NextCursor != "" {
+				a.say("More: dcloud templates --cursor %s", res.NextCursor)
+			}
+			a.say("Read one: dcloud template <slug>. Import it: dcloud import <slug>")
+			return nil
+		})
+	}
+}
+
+// docsFlag is --docs (list a template's docs) or --docs <path> / --docs=<path> (print one).
+type docsFlag struct {
+	on   bool
+	path string
+}
+
+func (d *docsFlag) String() string   { return d.path }
+func (d *docsFlag) IsBoolFlag() bool { return true }
+func (d *docsFlag) Set(s string) error {
+	d.on = true
+	if s != "true" {
+		d.path = s
+	}
+	return nil
+}
+
+// templateFlags: dcloud template <slug> [--docs [path]] reads a Marketplace template: its listing, its docs list, or one doc.
+func templateFlags(fs *flag.FlagSet) func(Env, []string) int {
+	var docs docsFlag
+	fs.Var(&docs, "docs", "list the template's docs; --docs <path> prints one")
+	return func(env Env, args []string) int {
+		slug := arg(args, 0)
+		if docs.on && docs.path == "" {
+			docs.path = arg(args, 1)
+		} else if len(args) > 1 {
+			slug = ""
+		}
+		if slug == "" || len(args) > 2 {
+			return env.P.Refuse(refusal("usage", "usage: dcloud template <slug> [--docs [path]]"))
+		}
+		return withClient(env, func(a *App) error {
+			base := "/marketplace/templates/" + esc(slug)
+			switch {
+			case docs.path != "":
+				var raw json.RawMessage
+				if err := a.get(base+"/docs/"+docPath(docs.path), &raw); err != nil {
+					return err
+				}
+				var d tplDoc
+				m := decodeBoth(raw, &d)
+				if a.JSON {
+					a.P.Result(m)
+					return nil
+				}
+				fmt.Fprintln(a.stdout(), strings.TrimRight(d.ContentMD, "\n"))
+				return nil
+			case docs.on:
+				var raw json.RawMessage
+				if err := a.get(base+"/docs", &raw); err != nil {
+					return err
+				}
+				var res struct {
+					Docs []tplDoc `json:"docs"`
+				}
+				m := decodeBoth(raw, &res)
+				if a.JSON {
+					if m["docs"] == nil {
+						m["docs"] = []any{}
+					}
+					a.P.Result(m)
+					return nil
+				}
+				if len(res.Docs) == 0 {
+					a.say("%s has no docs.", slug)
+					return nil
+				}
+				rows := [][]string{}
+				for _, d := range res.Docs {
+					rows = append(rows, []string{d.Path, d.Title})
+				}
+				a.table([]string{"PATH", "TITLE"}, rows)
+				a.say("Read one: dcloud template %s --docs <path>", slug)
+				return nil
+			}
+			var raw json.RawMessage
+			if err := a.get(base, &raw); err != nil {
+				return err
+			}
+			var l listingDetail
+			m := decodeBoth(raw, &l)
+			if a.JSON {
+				a.P.Result(m)
+				return nil
+			}
+			a.showListing(l)
+			return nil
+		})
+	}
+}
+
+// docPath escapes each segment of a doc's path, keeping its slashes.
+func docPath(p string) string {
+	parts := strings.Split(strings.Trim(p, "/"), "/")
+	for i, s := range parts {
+		parts[i] = url.PathEscape(s)
+	}
+	return strings.Join(parts, "/")
+}
+
+func (a *App) showListing(l listingDetail) {
+	w := a.stdout()
+	fmt.Fprintf(w, "%s (%s)\n", firstNonEmpty(l.Title, l.Slug), l.Slug)
+	if l.Summary != "" {
+		fmt.Fprintln(w, l.Summary)
+	}
+	by := firstNonEmpty(l.Creator.Name, l.Creator.Username)
+	if by != "" {
+		by = "by " + by + ", "
+	}
+	fmt.Fprintf(w, "%sversion %d, %d imports, updated %s\n", by, l.Version, l.Imports, dash(l.UpdatedAt))
+	if len(l.Tags) > 0 {
+		fmt.Fprintf(w, "tags: %s\n", strings.Join(l.Tags, ", "))
+	}
+	fmt.Fprintln(w, "\nWhat it creates:")
+	for _, s := range l.Creates.Services {
+		extra := []string{}
+		if s.Group != "" {
+			extra = append(extra, "group "+s.Group)
+		}
+		if len(s.Ports) > 0 {
+			ps := []string{}
+			for _, p := range s.Ports {
+				ps = append(ps, fmt.Sprint(p))
+			}
+			extra = append(extra, "port "+strings.Join(ps, ", "))
+		}
+		line := "  service " + s.Name
+		if len(extra) > 0 {
+			line += " (" + strings.Join(extra, "; ") + ")"
+		}
+		fmt.Fprintln(w, line)
+	}
+	for _, v := range l.Creates.Volumes {
+		fmt.Fprintf(w, "  volume %s (%s, created empty)\n", v.Name, gib(v.Size))
+	}
+	for _, g := range l.Creates.Groups {
+		fmt.Fprintf(w, "  group %s\n", g)
+	}
+	if len(l.Creates.VariablesToSet) > 0 {
+		fmt.Fprintln(w, "\nVariables you'll need to set:")
+		for _, v := range l.Creates.VariablesToSet {
+			fmt.Fprintf(w, "  %s\n", v)
+		}
+	}
+	if len(l.Docs) > 0 {
+		fmt.Fprintf(w, "\nDocs (%d): dcloud template %s --docs\n", len(l.Docs), l.Slug)
+	}
+	if d := strings.TrimSpace(l.DescriptionMD); d != "" {
+		fmt.Fprintf(w, "\n%s\n", d)
+	}
+	a.say("\nImport it into an environment: dcloud import %s", l.Slug)
+}
+
+// importFlags: dcloud import <slug> previews the import into the environment, asks, imports, and with --wait follows every deployment.
+func importFlags(fs *flag.FlagSet) func(Env, []string) int {
+	wait := fs.Bool("wait", false, "wait until every imported service's deployment ends (exit 1 if one fails)")
+	return func(env Env, args []string) int {
+		slug := arg(args, 0)
+		if slug == "" || len(args) > 1 {
+			return env.P.Refuse(refusal("usage", "usage: dcloud import <slug> [--yes] [--wait]"))
+		}
+		return withTarget(env, func(a *App) error { return a.importTemplate(slug, *wait) })
+	}
+}
+
+func (a *App) importTemplate(slug string, wait bool) error {
+	path := "/environments/" + esc(a.env) + "/template-imports"
+	body := map[string]any{"template": slug}
+	var raw json.RawMessage
+	if err := a.do("POST", path+"/preview", body, &raw); err != nil {
+		return err
+	}
+	var p importPlan
+	plan := decodeBoth(raw, &p)
+	title := firstNonEmpty(p.Template.Title, slug)
+	if len(p.Refusals) > 0 {
+		if !a.JSON {
+			a.showImportPlan(p)
+		}
+		msgs := []string{}
+		for _, r := range p.Refusals {
+			msgs = append(msgs, r.Message)
+		}
+		return fail(a.P.Refuse(out.Refusal{Status: "refused", Code: "import_refused", Extra: map[string]any{"plan": plan},
+			Message: fmt.Sprintf("%s can't be imported into %s: %s. Nothing changed.", title, a.envNm, strings.Join(msgs, "; "))}))
+	}
+	question := fmt.Sprintf("Import %s into %s? It creates %d services and deploys them.", title, a.envNm, len(p.Services))
+	if !a.Yes && (a.JSON || a.AgentMode) { // one refusal that carries the plan to review
+		if !a.JSON {
+			a.showImportPlan(p)
+		}
+		return fail(a.P.Refuse(out.Refusal{Status: "action_required", Code: "confirmation_required", Action: "confirm",
+			Message: question + " Review the plan and run again with --yes.", Extra: map[string]any{"plan": plan}}))
+	}
+	if !a.JSON {
+		a.showImportPlan(p)
+	}
+	if err := a.confirm(question); err != nil {
+		return err
+	}
+	raw = nil
+	if err := a.do("POST", path, body, &raw); err != nil {
+		return err
+	}
+	var r importPlan
+	res := decodeBoth(raw, &r)
+	names := map[string]string{}
+	for _, s := range r.Created.Services {
+		names[s.Svc] = s.Name
+	}
+	if !a.JSON {
+		a.say("Imported %s into %s (%s).", firstNonEmpty(r.Template.Title, title), a.envNm, r.Import)
+		for _, d := range r.Deployments {
+			a.say("  %s: deploying (%s)", firstNonEmpty(names[d.Svc], d.Svc), d.Dep)
+		}
+		for _, x := range r.Warnings {
+			a.say("warning: %s", x.Message)
+		}
+		if len(r.NeedsValues) > 0 {
+			a.say("Set these variables, then redeploy the service:")
+			for _, v := range r.NeedsValues {
+				if v.Owner == "project" {
+					a.say("  dcloud vars set %s=...", v.Name)
+				} else {
+					a.say("  dcloud vars set %s=... --service %s", v.Name, v.Owner)
+				}
+			}
+		}
+	}
+	if !wait {
+		if a.JSON {
+			res["status"] = "ok"
+			res["environment"] = a.env
+			a.P.Result(res)
+		} else if len(r.Deployments) > 0 {
+			a.say("Follow them: dcloud status, or dcloud logs <service> --build <dep_...>")
+		}
+		return nil
+	}
+	states, failed, err := a.waitDeployments(r, names)
+	if err != nil {
+		return err
+	}
+	if a.JSON {
+		res["status"] = map[bool]string{true: "failed", false: "ok"}[failed]
+		res["environment"] = a.env
+		res["deployments"] = states
+		a.P.Result(res)
+	}
+	if failed {
+		return fail(1)
+	}
+	if !a.JSON {
+		a.say("Every imported service is live.")
+	}
+	return nil
+}
+
+// waitDeployments polls every deployment of an import until each ends; failed is true when one didn't go live.
+func (a *App) waitDeployments(r importPlan, names map[string]string) ([]map[string]any, bool, error) {
+	states := make([]map[string]any, len(r.Deployments))
+	last := make([]string, len(r.Deployments))
+	done := 0
+	for done < len(r.Deployments) {
+		for i, d := range r.Deployments {
+			if states[i] != nil {
+				continue
+			}
+			var dep deployment
+			if err := a.get("/services/"+esc(d.Svc)+"/deployments/"+esc(d.Dep), &dep); err != nil {
+				return nil, false, err
+			}
+			name := firstNonEmpty(names[d.Svc], d.Svc)
+			if dep.State != last[i] {
+				a.say("%s %s: %s", name, d.Dep, dep.State)
+				last[i] = dep.State
+			}
+			if finalStates[dep.State] {
+				states[i] = map[string]any{"service": name, "svc": d.Svc, "dep": d.Dep, "state": dep.State, "error_code": dep.ErrorCode}
+				done++
+			}
+		}
+		if done == len(r.Deployments) {
+			break
+		}
+		select {
+		case <-a.ctx.Done():
+			return nil, false, a.apiFail(a.ctx.Err())
+		case <-time.After(2 * time.Second):
+		}
+	}
+	failed := false
+	for _, s := range states {
+		if s["state"] != "live" {
+			failed = true
+			if !a.JSON {
+				a.P.Info("%s ended %s %s. Read its build log: dcloud logs %s --build %s", s["service"], s["state"], s["error_code"], s["service"], s["dep"])
+			}
+		}
+	}
+	return states, failed, nil
+}
+
+func (a *App) showImportPlan(p importPlan) {
+	w := a.stdout()
+	fmt.Fprintf(w, "Importing %s (version %d) into %s:\n", firstNonEmpty(p.Template.Title, p.Template.Slug), p.Template.Version, a.envNm)
+	for _, kind := range []struct {
+		name string
+		list []renamedName
+	}{{"service", p.Services}, {"volume", p.Volumes}} {
+		for _, x := range kind.list {
+			if x.Renamed {
+				fmt.Fprintf(w, "+ %s %s (renamed from %s: the name is taken)\n", kind.name, x.Name, x.From)
+			} else {
+				fmt.Fprintf(w, "+ %s %s\n", kind.name, x.Name)
+			}
+		}
+	}
+	for _, g := range p.Groups {
+		if g.Merged {
+			fmt.Fprintf(w, "~ group %s (merged into your existing group)\n", g.Name)
+		} else {
+			fmt.Fprintf(w, "+ group %s\n", g.Name)
+		}
+	}
+	for _, v := range p.SharedVariables {
+		if v.KeptExisting {
+			fmt.Fprintf(w, "= shared variable %s (kept your existing value)\n", v.Name)
+		} else {
+			fmt.Fprintf(w, "+ shared variable %s\n", v.Name)
+		}
+	}
+	if len(p.NeedsValues) > 0 {
+		names := []string{}
+		for _, v := range p.NeedsValues {
+			names = append(names, v.String())
+		}
+		fmt.Fprintf(w, "Needs a value after the import: %s\n", strings.Join(names, ", "))
+	}
+	for _, x := range p.Warnings {
+		fmt.Fprintf(w, "warning: %s\n", x.Message)
+	}
+	for _, x := range p.Refusals {
+		fmt.Fprintf(w, "refused: %s\n", x.Message)
+	}
+}
+
+// cmdImports lists the environment's past template imports.
+func cmdImports(env Env, args []string) int {
+	if len(args) > 0 {
+		return env.P.Refuse(refusal("usage", "usage: dcloud imports"))
+	}
+	return withTarget(env, func(a *App) error {
+		var raw json.RawMessage
+		if err := a.get("/environments/"+esc(a.env)+"/template-imports", &raw); err != nil {
+			return err
+		}
+		var res struct {
+			Imports []struct {
+				Import   string `json:"import"`
+				Template struct {
+					Slug  string `json:"slug"`
+					Title string `json:"title"`
+				} `json:"template"`
+				Version   int    `json:"version"`
+				CreatedAt string `json:"created_at"`
+				Services  []struct {
+					Name string `json:"name"`
+				} `json:"services"`
+			} `json:"imports"`
+		}
+		m := decodeBoth(raw, &res)
+		if a.JSON {
+			if m["imports"] == nil {
+				m["imports"] = []any{}
+			}
+			m["environment"] = a.env
+			a.P.Result(m)
+			return nil
+		}
+		if len(res.Imports) == 0 {
+			a.say("Nothing was imported into %s yet. Find a template with: dcloud templates", a.envNm)
+			return nil
+		}
+		rows := [][]string{}
+		for _, x := range res.Imports {
+			svcs := []string{}
+			for _, s := range x.Services {
+				svcs = append(svcs, s.Name)
+			}
+			rows = append(rows, []string{dash(x.Template.Slug), fmt.Sprint(x.Version), dash(strings.Join(svcs, ", ")), dash(x.CreatedAt), x.Import})
+		}
+		a.table([]string{"TEMPLATE", "VERSION", "SERVICES", "IMPORTED", "ID"}, rows)
+		return nil
+	})
+}

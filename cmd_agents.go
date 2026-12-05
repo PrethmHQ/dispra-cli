@@ -194,6 +194,8 @@ Variables, domains and dispra.yaml:
 - ` + "`dcloud domain add <service> <domain> --json`" + ` answers the DNS records to create: give them to the person, then run
   ` + "`dcloud domain verify <domain> --json`" + ` once they're set. ` + "`dcloud domains --json`" + ` lists them.
 - ` + "`dispra.yaml`" + ` describes the environment. Run ` + "`dcloud plan --json`" + ` and read the changes before ` + "`dcloud apply`" + `.
+- Templates: ` + "`dcloud templates <words> --json`" + ` searches the Marketplace, ` + "`dcloud template <slug> --json`" + ` reads one, and
+  ` + "`dcloud import <slug> --json`" + ` answers the import plan (exit 2): show it to the person, add ` + "`--yes`" + ` once they approve.
 
 Safety: never run destructive commands on production without the person's say-so: ` + "`rollback`" + `, ` + "`stop`" + `, ` + "`scale`" + ` down,
 ` + "`vars unset`" + `, ` + "`domain remove`" + `, ` + "`apply --prune`" + `, or deleting anything (` + "`dcloud api DELETE ...`" + `).
