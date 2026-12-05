@@ -175,7 +175,9 @@ How to call it:
 - A refusal is ` + "`{\"status\",\"code\",\"message\",\"action\",\"action_url\"}`" + `. On exit 2 (` + "`action_required`, `login_required`" + `), show the person
   the message and the ` + "`action_url`" + `, and stop. Don't work around it.
 - ` + "`confirmation_required`" + ` (exit 2) means the command changes something the person should approve. Add ` + "`--yes`" + ` only after they say so.
-- Not signed in: ask the person to run ` + "`dcloud login`" + `. Without a browser, they set ` + "`DCLOUD_TOKEN`" + ` to a project developer key.
+- Not signed in: run ` + "`dcloud login --json`" + `. It exits 2 with an ` + "`action_url`" + ` and a ` + "`user_code`" + `: show both to the person, and once
+  they have allowed it, run ` + "`dcloud login --json`" + ` again to finish. In a sandbox or CI, the person sets ` + "`DCLOUD_TOKEN`" + ` to a
+  project developer key instead.
 - ` + "`dcloud help`" + ` lists every command.
 
 Deploy loop:

@@ -34,8 +34,9 @@ Run `dcloud --version`. If the command is missing, install it (ask the person fi
 
 Check with `dcloud status --json`: it answers the services, or a refusal that says what's missing.
 
-- `login_required`: on the person's own machine, ask them to run `dcloud login` in their terminal (it opens a browser). Don't run
-  it yourself in a sandbox without a browser.
+- `login_required` on the person's own machine: run `dcloud login --json`. It exits 2 with an `action_url` and a `user_code`.
+  Show both to the person and ask them to open the link and allow the device; once they say they have, run `dcloud login --json`
+  again: it finishes the sign-in (it waits up to 90 seconds; `--wait 5m` waits longer). They can also run `dcloud login` themselves.
 - In a sandbox, CI, or the cloud (no browser): the person sets `DCLOUD_TOKEN` to a project developer key, made in the dashboard
   under Project settings > Developer. Recommend the least access that works (`read` to look, `deploy` to deploy, `full` only for
   variables, domains and dispra.yaml) and a key limited to a non-production environment. Never ask them to paste the key into the chat.
