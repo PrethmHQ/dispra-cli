@@ -12,7 +12,9 @@ import (
 	"github.com/PrethmHQ/dispra-cli/internal/out"
 )
 
-func refusal(code, msg string) out.Refusal { return out.Refusal{Status: "refused", Code: code, Message: msg} }
+func refusal(code, msg string) out.Refusal {
+	return out.Refusal{Status: "refused", Code: code, Message: msg}
+}
 
 // withTarget opens the client and resolves the project and environment, then runs fn.
 func withTarget(env Env, fn func(a *App) error) int {

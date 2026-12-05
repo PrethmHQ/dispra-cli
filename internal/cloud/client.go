@@ -93,7 +93,9 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any) err
 	}
 }
 
-func (c *Client) Get(ctx context.Context, path string, out any) error { return c.Do(ctx, "GET", path, nil, out) }
+func (c *Client) Get(ctx context.Context, path string, out any) error {
+	return c.Do(ctx, "GET", path, nil, out)
+}
 
 // Event is one Server-Sent Event.
 type Event struct {
