@@ -1,0 +1,84 @@
+---
+name: dcloud
+description: Work with Dispra Cloud through dcloud, the Dispra Cloud CLI. Use when the person wants to deploy a service to Dispra Cloud, check what is deployed or why a deployment failed, read build or runtime logs, set or list environment variables, add or verify a custom domain, change dispra.yaml (plan and apply), or link a repository to a Dispra project. Also use when the repository has a .dcloud/ folder, a dispra.yaml file, or an AGENTS.md or CLAUDE.md that mentions dcloud.
+---
+
+# Dispra Cloud with dcloud
+
+`dcloud` is the Dispra Cloud CLI. Use it, not the dashboard or hand-written API calls, for anything inside a Dispra project:
+services, deployments, logs, variables, domains, volumes, environments and `dispra.yaml`. Creating projects, inviting people,
+billing and making developer keys happen on the dashboard (https://cloud.dispralabs.com).
+
+## 1. Make sure dcloud is installed
+
+Run `dcloud --version`. If the command is missing, install it (ask the person first if you are on their own machine):
+
+- macOS or Linux with Homebrew: `brew install prethmhq/tap/dcloud`
+- macOS or Linux without Homebrew: `curl -fsSL https://dispralabs.com/downloads/dcloud-cli.sh | sh`
+  (installs to `/usr/local/bin`, or `~/.local/bin` when that isn't writable; `DCLOUD_INSTALL_DIR=...` picks the folder)
+- Windows: download `dcloud_windows_amd64.zip` (or `_arm64`) from https://github.com/PrethmHQ/dispra-cli/releases/latest and
+  put `dcloud.exe` on the `PATH`.
+
+## 2. Call it the agent way
+
+- Add `--json` to every command. Each line on stdout is one JSON object; human text goes to stderr.
+- Exit codes: `0` done, `1` error, `2` a person must act.
+- A refusal looks like `{"status":"refused|action_required|login_required","code":"...","message":"...","action":"...","action_url":"..."}`.
+- On exit `2`: show the person the `message` and the `action_url` (if any), and stop. Don't retry or work around it.
+- `code: confirmation_required` means the command changes something the person should approve (stop a service, delete
+  variables, apply dispra.yaml, remove a domain). Tell them what will happen; add `--yes` only after they say yes.
+- dcloud never prompts when `CLAUDECODE=1` is set (Claude Code sets it), so it never hangs waiting for input.
+- `dcloud help` lists every command; `dcloud <command> -h` shows its flags.
+
+## 3. Sign in and link
+
+Check with `dcloud status --json`: it answers the services, or a refusal that says what's missing.
+
+- `login_required`: on the person's own machine, ask them to run `dcloud login` in their terminal (it opens a browser). Don't run
+  it yourself in a sandbox without a browser.
+- In a sandbox, CI, or the cloud (no browser): the person sets `DCLOUD_TOKEN` to a project developer key, made in the dashboard
+  under Project settings > Developer. Recommend the least access that works (`read` to look, `deploy` to deploy, `full` only for
+  variables, domains and dispra.yaml) and a key limited to a non-production environment. Never ask them to paste the key into the chat.
+- `not_linked`: `dcloud link --project prj_... --env <name> --json` writes `.dcloud/` (it ignores itself in git). Without a link,
+  pass `--project` and `--env` to each command. With a key, `--project` is required.
+- `dcloud agents` writes these instructions into the repository's `AGENTS.md` (and `CLAUDE.md`), so other agents get them too.
+
+## 4. The deploy loop
+
+1. `dcloud status --json`: the environment's services, each with its latest deployment and state.
+2. A service built from GitHub deploys its branch's latest commit: commit and push first. A service whose `dispra.yaml` has
+   `source: {path: ...}` deploys the folder (`--path` overrides it).
+3. `dcloud deploy <service> --wait --json`: starts the deployment and waits until it is `live` or ends otherwise. The last line has
+   `status` (`ok` or `failed`), `dep` (the deployment id), `state` and `error_code`. Exit 1 means it didn't go live.
+4. On failure, read why:
+   - the build: `dcloud logs <service> --build <dep_...> --json`
+   - the running service (crashes, failed health checks): `dcloud logs <service> --no-follow -n 200 --json`
+   - search: `dcloud logs <service> --page --search "error" --json`
+5. Fix the cause in the code or configuration, push, and deploy again. Stop after a few failed attempts and tell the person what you found.
+
+`dcloud logs` without `--no-follow`, `--page` or `--build` follows the live log forever: don't run it that way.
+
+Other deployment commands: `dcloud redeploy <service>` (the live build again, for new variables), `dcloud restart <service>`,
+`dcloud rollback <service> [dep_...]` (to the one before by default).
+
+## 5. Variables, domains, dispra.yaml
+
+- Variables: `dcloud vars --json` (the environment's) or `dcloud vars --service <service> --json` list names, never values.
+  `dcloud vars set KEY=value --service <service>`, `dcloud vars import .env`, `dcloud vars unset KEY`. A running service picks
+  up changes at its next deployment: `dcloud redeploy <service>`.
+- Never print, log, echo or commit secret values. Prefer asking the person to set secrets themselves.
+- Domains: `dcloud domain add <service> <domain> --json` answers the DNS records to create. Give them to the person, then
+  `dcloud domain verify <domain> --json` once they're set. `dcloud domains --json` lists them with their state.
+- `dispra.yaml` describes an environment (services, variables, domains, volumes). `dcloud config validate` checks the file,
+  `dcloud config export` writes the current environment as one. Always run `dcloud plan --json` and read the changes before
+  `dcloud apply`; `apply --prune` also deletes what the file leaves out.
+
+## 6. Safety
+
+- Never run a destructive command against production without the person's explicit say-so: `rollback`, `stop`, `scale` down,
+  `vars unset`, `domain remove`, `apply --prune`, `volume restore`, or any `dcloud api DELETE ...`.
+- Use `--env` to work in a non-production environment when you can, e.g. `dcloud env create preview --from production`.
+- Don't change the person's sign-in or keys, and don't work around a `key_access_denied` refusal: the key's access is a choice
+  they made.
+
+Docs: https://docs.dispralabs.com

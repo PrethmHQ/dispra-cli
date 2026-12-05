@@ -33,6 +33,30 @@ Upgrade with `brew upgrade dcloud`, or run the script again.
 
 In CI, set `DCLOUD_TOKEN` to a project's developer key instead of signing in.
 
+## AI coding agents
+
+`dcloud agents` writes the instructions Claude Code, Codex, Cursor and other agents read into the repository: a block in
+`AGENTS.md`, and an `@AGENTS.md` import in `CLAUDE.md` when the repository has one (or with `--claude`). The block tells the agent
+to call dcloud with `--json`, how to read refusals, the deploy loop (status, deploy, logs, fix), variables, domains and
+`dispra.yaml`, what not to run on production without asking, and the linked project and environment. It sits between
+`<!-- dcloud:start -->` and `<!-- dcloud:end -->`: running `dcloud agents` again replaces it and leaves the rest of the file alone.
+`dcloud agents --print` writes it to stdout instead. No sign-in needed.
+
+    dcloud link     # optional: the block then names the project and environment
+    dcloud agents
+
+### Claude Code plugin
+
+This repository is also a Claude Code plugin marketplace. The `dcloud` plugin adds a skill, so Claude Code knows the Dispra
+workflow (install, sign-in, the deploy loop, logs, variables, domains, safety) without being told, plus `/dcloud:deploy [service]`
+and `/dcloud:logs [service] [search]`. In Claude Code:
+
+    /plugin marketplace add PrethmHQ/dispra-cli
+    /plugin install dcloud@dispra
+
+From a terminal: `claude plugin marketplace add PrethmHQ/dispra-cli && claude plugin install dcloud@dispra`. Update it with
+`/plugin marketplace update dispra`.
+
 ## Agent contract
 
 - `--json` / `--yes` work before or after the subcommand.
@@ -51,10 +75,13 @@ In CI, set `DCLOUD_TOKEN` to a project's developer key instead of signing in.
 
 ## Build and test
 
-    go build -ldflags "-X main.version=0.1.0" -o dcloud .
+    go build -ldflags "-X main.version=0.2.0" -o dcloud .
     go test ./... && go vet ./...
 
 ## Release
 
-Push a tag: `git tag v0.1.0 && git push origin v0.1.0`. The release workflow (GoReleaser) builds every platform, publishes the
+Push a tag: `git tag v0.2.0 && git push origin v0.2.0`. The release workflow (GoReleaser) builds every platform, publishes the
 GitHub release with `checksums.txt`, and attaches the Homebrew formula (`dcloud.rb`), which [PrethmHQ/homebrew-tap](https://github.com/PrethmHQ/homebrew-tap) copies within 30 minutes (or run its `sync` workflow).
+
+The plugin's `version` in `plugins/dcloud/.claude-plugin/plugin.json` pins what Claude Code installs: raise it when the plugin
+changes (validate with `claude plugin validate .` and `claude plugin validate plugins/dcloud`).

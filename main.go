@@ -97,6 +97,7 @@ func init() {
 		"plan":         {"plan [-f dispra.yaml] [--prune]", "what applying dispra.yaml would change", configFlags("plan")},
 		"apply":        {"apply [-f dispra.yaml] [--prune] [--no-deploy]", "apply dispra.yaml (shows the plan, then asks)", configFlags("apply")},
 		"config":       {"config export | validate [-f dispra.yaml]", "write the environment as dispra.yaml, or check a file", configFlags("config")},
+		"agents":       {"agents [--print] [--claude]", "write the instructions AI agents read (AGENTS.md, CLAUDE.md)", agentsFlags},
 		"api":          {"api METHOD /v1/cloud/... [--data JSON]", "call any developer API route with this sign-in", apiFlags},
 	}
 }

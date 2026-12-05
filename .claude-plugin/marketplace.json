@@ -1,0 +1,17 @@
+{
+  "name": "dispra",
+  "description": "Dispra Cloud plugins for Claude Code",
+  "owner": {
+    "name": "Dispra Labs",
+    "url": "https://dispralabs.com"
+  },
+  "plugins": [
+    {
+      "name": "dcloud",
+      "source": "./plugins/dcloud",
+      "description": "Deploy, read logs, and manage variables and domains on Dispra Cloud with dcloud, the Dispra Cloud CLI.",
+      "category": "deployment",
+      "tags": ["deploy", "cloud", "logs", "cli"]
+    }
+  ]
+}
