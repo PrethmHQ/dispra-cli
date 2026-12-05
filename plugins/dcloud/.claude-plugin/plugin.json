@@ -1,6 +1,6 @@
 {
   "name": "dcloud",
-  "version": "0.2.3",
+  "version": "0.2.5",
   "displayName": "Dispra Cloud",
   "description": "Deploy, read logs, and manage variables and domains on Dispra Cloud with dcloud, the Dispra Cloud CLI.",
   "author": {
@@ -15,5 +15,6 @@
     "deploy",
     "logs",
     "paas"
-  ]
+  ],
+  "license": "Apache-2.0"
 }

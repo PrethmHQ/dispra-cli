@@ -35,6 +35,8 @@ archives:
         formats: [zip]
     files:
       - README.md
+      - LICENSE
+      - NOTICE
 
 checksum:
   name_template: checksums.txt
@@ -78,6 +80,7 @@ brews:
     directory: Formula
     homepage: https://docs.dispralabs.com
     description: Dispra Cloud CLI
+    license: Apache-2.0
     install: |
       bin.install "dcloud"
     test: |

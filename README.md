@@ -85,3 +85,7 @@ GitHub release with `checksums.txt`, and attaches the Homebrew formula (`dcloud.
 
 The plugin's `version` in `plugins/dcloud/.claude-plugin/plugin.json` pins what Claude Code installs: raise it when the plugin
 changes (validate with `claude plugin validate .` and `claude plugin validate plugins/dcloud`).
+
+## License
+
+Apache License 2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE). Copyright 2026 Dispra Labs (OPC) Private Limited.
