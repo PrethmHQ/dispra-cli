@@ -1,0 +1,216 @@
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/PrethmHQ/dispra-cli/internal/cloud"
+)
+
+const maxLogLines = 750 // the API's largest tail and page
+
+// logLine is a line of the project logs route (pages).
+type logLine struct {
+	TS      time.Time         `json:"ts"`
+	Level   string            `json:"level"`
+	Message string            `json:"message"`
+	Service string            `json:"service,omitempty"`
+	Tags    map[string]string `json:"tags,omitempty"`
+}
+
+type logPage struct {
+	Items      []logLine `json:"items"`
+	NextCursor string    `json:"next_cursor,omitempty"`
+}
+
+// streamLine is the data of a stream's "line" event.
+type streamLine struct {
+	At      string `json:"at"`
+	Level   string `json:"level"`
+	Message string `json:"message"`
+	Replica string `json:"replica,omitempty"`
+}
+
+// logsFlags: follow a service's live logs (default), print its newest lines (--no-follow), stream a deployment's build (--build), or read
+// pages of the project logs (--page, --search, --cursor; also without a service: the whole environment).
+func logsFlags(fs *flag.FlagSet) func(Env, []string) int {
+	n := fs.Int("n", 100, "start with the newest N lines (0 to 750)")
+	noFollow := fs.Bool("no-follow", false, "print the newest lines and exit")
+	build := fs.Bool("build", false, "stream a deployment's build log (name a dep_..., default the latest)")
+	page := fs.Bool("page", false, "read one page of the logs (newest first), with next_cursor")
+	limit := fs.Int("limit", 50, "lines per page (1 to 750)")
+	cursor := fs.String("cursor", "", "the next_cursor of the previous page")
+	search := fs.String("search", "", "only lines containing this text (one page)")
+	return func(env Env, args []string) int {
+		return withTarget(env, func(a *App) error {
+			var name, dep string
+			for _, x := range args {
+				if strings.HasPrefix(x, "dep_") {
+					dep = x
+				} else if name == "" {
+					name = x
+				} else {
+					return a.refuse("usage", "usage: dcloud logs [service] [--build [dep_...]] [--page] ...")
+				}
+			}
+			if *n < 0 || *n > maxLogLines {
+				return a.refuse("invalid_tail", "-n is a number of lines from 0 to 750.")
+			}
+			if *limit < 1 || *limit > maxLogLines {
+				return a.refuse("invalid_limit", "--limit is a number from 1 to 750.")
+			}
+			if dep != "" && !*build {
+				return a.refuse("usage", "A deployment's log is its build log: add --build.")
+			}
+			var svc service
+			if name != "" || (*build && dep == "") {
+				s, err := a.service(name)
+				if err != nil {
+					return err
+				}
+				svc = s
+			}
+			switch {
+			case *build:
+				return a.buildLogs(svc, dep)
+			case *page || *search != "" || *cursor != "":
+				return a.logPage(svc.Svc, *limit, *cursor, *search, true)
+			case svc.Svc == "": // the whole environment: its newest lines, as a page
+				return a.logPage("", max(*n, 1), "", "", true)
+			case *noFollow:
+				if *n == 0 {
+					return nil
+				}
+				return a.logPage(svc.Svc, *n, "", "", false)
+			}
+			return a.followLogs(fmt.Sprintf("/services/%s/logs/stream?tail=%d", esc(svc.Svc), *n))
+		})
+	}
+}
+
+// logPage reads one page of the project logs (live output), narrowed to the environment and a service; it prints oldest first.
+func (a *App) logPage(svc string, limit int, cursor, search string, paged bool) error {
+	q := url.Values{"env": {a.env}, "limit": {strconv.Itoa(limit)}, "phase": {"live"}}
+	for k, v := range map[string]string{"svc": svc, "cursor": cursor, "q": search} {
+		if v != "" {
+			q.Set(k, v)
+		}
+	}
+	var p logPage
+	if err := a.get("/projects/"+esc(a.prj)+"/logs?"+q.Encode(), &p); err != nil {
+		return err
+	}
+	if p.Items == nil {
+		p.Items = []logLine{}
+	}
+	if a.JSON {
+		a.P.Result(p)
+		return nil
+	}
+	for i := len(p.Items) - 1; i >= 0; i-- {
+		l := p.Items[i]
+		a.printLine(l.TS.UTC().Format(time.RFC3339Nano), l.Level, l.Tags["replica"], l.Message)
+	}
+	if paged && p.NextCursor != "" {
+		a.say("next_cursor: %s (older lines: --cursor %s)", p.NextCursor, p.NextCursor)
+	}
+	return nil
+}
+
+// buildLogs streams a deployment's build until its end event; a build that did not go live exits 1.
+func (a *App) buildLogs(svc service, dep string) error {
+	if dep == "" {
+		var out struct {
+			Deployments []deployment `json:"deployments"`
+		}
+		if err := a.get("/services/"+esc(svc.Svc)+"/deployments?limit=1", &out); err != nil {
+			return err
+		}
+		if len(out.Deployments) == 0 {
+			return a.refuse("no_deployments", svc.Name+" has no deployment yet: dcloud deploy "+svc.Name)
+		}
+		dep = out.Deployments[0].Dep
+	}
+	a.say("Build log of %s:", dep)
+	state := ""
+	err := a.cl.Stream(a.ctx, "/deployments/"+esc(dep)+"/logs/stream?kind=build", func(e cloud.Event) error {
+		if e.Name == "end" {
+			var end struct {
+				State string `json:"state"`
+			}
+			_ = json.Unmarshal([]byte(e.Data), &end)
+			state = end.State
+			return nil
+		}
+		return a.logEvent(e)
+	})
+	if err != nil {
+		return a.apiFail(err)
+	}
+	if state == "" { // interrupted
+		return nil
+	}
+	if a.JSON {
+		a.P.Result(map[string]any{"event": "end", "dep": dep, "state": state})
+	} else {
+		a.say("%s: %s", dep, state)
+	}
+	if state != "live" {
+		return fail(1)
+	}
+	return nil
+}
+
+// followLogs prints a live stream until Ctrl-C.
+func (a *App) followLogs(path string) error {
+	if err := a.cl.Stream(a.ctx, path, a.logEvent); err != nil {
+		return a.apiFail(err)
+	}
+	return nil
+}
+
+// logEvent prints a stream event: a line, or a gap (lines skipped past the stream's cap).
+func (a *App) logEvent(e cloud.Event) error {
+	switch e.Name {
+	case "line":
+		var l streamLine
+		if json.Unmarshal([]byte(e.Data), &l) != nil {
+			return nil
+		}
+		if a.JSON {
+			a.P.Result(l)
+			return nil
+		}
+		a.printLine(l.At, l.Level, l.Replica, l.Message)
+	case "gap":
+		var g struct {
+			Skipped int `json:"skipped"`
+		}
+		_ = json.Unmarshal([]byte(e.Data), &g)
+		if a.JSON {
+			a.P.Result(map[string]any{"event": "gap", "skipped": g.Skipped})
+		} else {
+			a.say("... %d lines skipped ...", g.Skipped)
+		}
+	}
+	return nil
+}
+
+func (a *App) printLine(at, level, replica, msg string) {
+	if t, err := time.Parse(time.RFC3339Nano, at); err == nil {
+		at = t.Local().Format("2006-01-02 15:04:05")
+	}
+	prefix := ""
+	if replica != "" {
+		prefix = "[" + replica + "] "
+	}
+	if level != "" && level != "info" {
+		prefix += strings.ToUpper(level) + " "
+	}
+	fmt.Fprintf(a.stdout(), "%s %s%s\n", at, prefix, msg)
+}

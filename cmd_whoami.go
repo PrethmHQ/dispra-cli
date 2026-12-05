@@ -8,7 +8,7 @@ import (
 	"github.com/PrethmHQ/dispra-cli/internal/login"
 )
 
-func cmdWhoami(env Env) int {
+func cmdWhoami(env Env, _ []string) int {
 	c, s, _, exit, ok := session(env)
 	if !ok {
 		return exit

@@ -28,6 +28,7 @@ type Error struct {
 	Code       string
 	Message    string
 	RetryAfter time.Duration
+	Data       json.RawMessage // the "data" an error carries too (a stale plan's new plan, what an apply did before it failed)
 }
 
 func (e *Error) Error() string {
@@ -64,6 +65,11 @@ func Origin(base string) string {
 // Do sends body as JSON (if non-nil), decodes the "data" payload into out (if
 // non-nil), and returns *Error for non-2xx. bearer may be empty.
 func (c Client) Do(ctx context.Context, method, path string, body, out any, bearer string) error {
+	return c.DoHeader(ctx, method, path, body, out, bearer, nil)
+}
+
+// DoHeader is Do with extra request headers (Idempotency-Key).
+func (c Client) DoHeader(ctx context.Context, method, path string, body, out any, bearer string, header http.Header) error {
 	var rd io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -84,6 +90,9 @@ func (c Client) Do(ctx context.Context, method, path string, body, out any, bear
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
+	for k, v := range header {
+		req.Header[k] = v
+	}
 	hc := c.HTTP
 	if hc == nil {
 		hc = http.DefaultClient
@@ -98,23 +107,7 @@ func (c Client) Do(ctx context.Context, method, path string, body, out any, bear
 		return err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		e := &Error{Status: resp.StatusCode}
-		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 {
-			e.RetryAfter = time.Duration(s) * time.Second
-		}
-		var env struct {
-			Error json.RawMessage `json:"error"`
-		}
-		if json.Unmarshal(raw, &env) == nil && len(env.Error) > 0 {
-			var s string
-			var obj struct{ Code, Message string }
-			if json.Unmarshal(env.Error, &s) == nil {
-				e.Code = s
-			} else if json.Unmarshal(env.Error, &obj) == nil {
-				e.Code, e.Message = obj.Code, obj.Message
-			}
-		}
-		return e
+		return ErrorFrom(resp, raw)
 	}
 	if out == nil {
 		return nil
@@ -126,4 +119,27 @@ func (c Client) Do(ctx context.Context, method, path string, body, out any, bear
 		return fmt.Errorf("decode response: %w", err)
 	}
 	return json.Unmarshal(env.Data, out)
+}
+
+// ErrorFrom reads an error answer: {"error": {"code","message"}, "data"?} or, on the device poll, {"error": "code"}.
+func ErrorFrom(resp *http.Response, raw []byte) *Error {
+	e := &Error{Status: resp.StatusCode}
+	if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 {
+		e.RetryAfter = time.Duration(s) * time.Second
+	}
+	var env struct {
+		Error json.RawMessage `json:"error"`
+		Data  json.RawMessage `json:"data"`
+	}
+	if json.Unmarshal(raw, &env) == nil && len(env.Error) > 0 {
+		e.Data = env.Data
+		var s string
+		var obj struct{ Code, Message string }
+		if json.Unmarshal(env.Error, &s) == nil {
+			e.Code = s
+		} else if json.Unmarshal(env.Error, &obj) == nil {
+			e.Code, e.Message = obj.Code, obj.Message
+		}
+	}
+	return e
 }

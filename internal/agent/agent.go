@@ -7,7 +7,7 @@ func Detect(getenv func(string) string, stdinTTY bool) (on bool, name string) {
 	switch {
 	case getenv("CLAUDECODE") == "1":
 		return true, "claude-code"
-	case getenv("DISPRA_AGENT") == "1", !stdinTTY:
+	case getenv("DCLOUD_AGENT") == "1", getenv("DISPRA_AGENT") == "1", !stdinTTY:
 		return true, "none"
 	}
 	return false, "none"

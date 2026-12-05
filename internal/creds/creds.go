@@ -16,7 +16,7 @@ import (
 	"github.com/zalando/go-keyring"
 )
 
-const service = "dispra-cli"
+const service = "dcloud"
 
 var (
 	ErrNotFound            = errors.New("no credential for this API origin")
@@ -61,7 +61,7 @@ type fileStore struct {
 	kr  Keyring
 }
 
-// Open returns the store for dir (the dispra config directory, created 0700).
+// Open returns the store for dir (the dcloud config directory, created 0700).
 // The backend is recorded in dir/config.json at the first Save and never
 // changes on its own after that.
 func Open(dir string, kr Keyring) (Store, error) {
