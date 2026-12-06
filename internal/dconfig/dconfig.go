@@ -1,4 +1,4 @@
-// Package dconfig reads dispra.yaml: the environment of a project as a file. The server plans and applies it
+// Package dconfig reads dcloud.yaml: the environment of a project as a file. The server plans and applies it
 // (POST /v1/cloud/environments/{env}/config/plan|apply); this package only reads the YAML, refuses unknown keys with their line, and turns
 // it into the JSON the server takes. The full rules are the server's (and schema.json for editors).
 package dconfig
@@ -15,7 +15,11 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const FileName = "dispra.yaml"
+const FileName = "dcloud.yaml"
+
+// LegacyFileName is the file's name before dcloud 0.2.7. A folder that has only that file is still read (Find), and the commands say to
+// rename it.
+const LegacyFileName = "dispra.yaml"
 
 // The shape of the file, for strict reading (unknown keys are refused). Sizes stay as written: the server reads 1Gi, 500m, 0.5.
 type file struct {
@@ -34,7 +38,7 @@ type service struct {
 		RootDir    string   `yaml:"root_dir"`
 		WatchPaths []string `yaml:"watch_paths"`
 		Image      string   `yaml:"image"`
-		Path       string   `yaml:"path"` // a folder next to dispra.yaml that `dcloud deploy` uploads
+		Path       string   `yaml:"path"` // a folder next to dcloud.yaml that `dcloud deploy` uploads
 		Template   string   `yaml:"template"`
 	} `yaml:"source"`
 	Group string `yaml:"group"`
@@ -81,12 +85,15 @@ type volume struct {
 	} `yaml:"backups"`
 }
 
-// Find is the dispra.yaml at or above dir.
+// Find is the dcloud.yaml at or above dir: the nearest folder that has one, or that has only a dispra.yaml from before the rename
+// (IsLegacy says so). In a folder with both, dcloud.yaml wins.
 func Find(dir string) (string, error) {
 	for d := dir; ; {
-		p := filepath.Join(d, FileName)
-		if _, err := os.Stat(p); err == nil {
-			return p, nil
+		for _, name := range []string{FileName, LegacyFileName} {
+			p := filepath.Join(d, name)
+			if _, err := os.Stat(p); err == nil {
+				return p, nil
+			}
 		}
 		parent := filepath.Dir(d)
 		if parent == d {
@@ -94,6 +101,15 @@ func Find(dir string) (string, error) {
 		}
 		d = parent
 	}
+}
+
+// IsLegacy: the file Find found has the name from before dcloud 0.2.7.
+func IsLegacy(path string) bool { return filepath.Base(path) == LegacyFileName }
+
+// RenameHint is what the commands say when they read a dispra.yaml.
+func RenameHint(path string) string {
+	return fmt.Sprintf("%s: the file is now called %s, and this name stops being read in a later release. Rename it: mv %s %s",
+		path, FileName, path, filepath.Join(filepath.Dir(path), FileName))
 }
 
 // Load reads the file at path: checked for unknown keys, then as JSON for the server.
@@ -152,10 +168,10 @@ func jsonable(v any) any {
 	return v
 }
 
-// ToYAML writes a config (as the server exports it) as dispra.yaml text, keys in the file's order.
+// ToYAML writes a config (as the server exports it) as dcloud.yaml text, keys in the file's order.
 func ToYAML(cfg map[string]any) ([]byte, error) {
 	var buf bytes.Buffer
-	buf.WriteString("# dispra.yaml: this environment as a file. dcloud plan shows what applying it changes; dcloud apply applies it.\n")
+	buf.WriteString("# dcloud.yaml: this environment as a file. dcloud plan shows what applying it changes; dcloud apply applies it.\n")
 	buf.WriteString("# Values of variables are never exported: \"${{ secret }}\" keeps a variable as it is. Write a value to manage it here.\n")
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)

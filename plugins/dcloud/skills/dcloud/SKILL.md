@@ -1,12 +1,12 @@
 ---
 name: dcloud
-description: Work with Dispra Cloud through dcloud, the Dispra Cloud CLI. Use when the person wants to deploy a service to Dispra Cloud, check what is deployed or why a deployment failed, read build or runtime logs, set or list environment variables, add or verify a custom domain, change dispra.yaml (plan and apply), start from a Marketplace template (search and import), or link a repository to a Dispra project. Also use when the repository has a .dcloud/ folder, a dispra.yaml file, or an AGENTS.md or CLAUDE.md that mentions dcloud.
+description: Work with Dispra Cloud through dcloud, the Dispra Cloud CLI. Use when the person wants to deploy a service to Dispra Cloud, check what is deployed or why a deployment failed, read build or runtime logs, set or list environment variables, add or verify a custom domain, change dcloud.yaml (plan and apply), start from a Marketplace template (search and import), or link a repository to a Dispra project. Also use when the repository has a .dcloud/ folder, a dcloud.yaml file, or an AGENTS.md or CLAUDE.md that mentions dcloud.
 ---
 
 # Dispra Cloud with dcloud
 
 `dcloud` is the Dispra Cloud CLI. Use it, not the dashboard or hand-written API calls, for anything inside a Dispra project:
-services, deployments, logs, variables, domains, volumes, environments and `dispra.yaml`. Creating projects, inviting people,
+services, deployments, logs, variables, domains, volumes, environments and `dcloud.yaml`. Creating projects, inviting people,
 billing and making developer keys happen on the dashboard (https://cloud.dispralabs.com).
 
 ## 1. Make sure dcloud is installed
@@ -26,7 +26,7 @@ Run `dcloud --version`. If the command is missing, install it (ask the person fi
 - A refusal looks like `{"status":"refused|action_required|login_required","code":"...","message":"...","action":"...","action_url":"..."}`.
 - On exit `2`: show the person the `message` and the `action_url` (if any), and stop. Don't retry or work around it.
 - `code: confirmation_required` means the command changes something the person should approve (stop a service, delete
-  variables, apply dispra.yaml, remove a domain). Tell them what will happen; add `--yes` only after they say yes.
+  variables, apply dcloud.yaml, remove a domain). Tell them what will happen; add `--yes` only after they say yes.
 - dcloud never prompts when `CLAUDECODE=1` is set (Claude Code sets it), so it never hangs waiting for input.
 - `dcloud help` lists every command; `dcloud <command> -h` shows its flags.
 
@@ -39,7 +39,7 @@ Check with `dcloud status --json`: it answers the services, or a refusal that sa
   again: it finishes the sign-in (it waits up to 90 seconds; `--wait 5m` waits longer). They can also run `dcloud login` themselves.
 - In a sandbox, CI, or the cloud (no browser): the person sets `DCLOUD_TOKEN` to a project developer key, made in the dashboard
   under Project settings > Developer. Recommend the least access that works (`read` to look, `deploy` to deploy, `full` only for
-  variables, domains and dispra.yaml) and a key limited to a non-production environment. Never ask them to paste the key into the chat.
+  variables, domains and dcloud.yaml) and a key limited to a non-production environment. Never ask them to paste the key into the chat.
 - `not_linked`: `dcloud link --project prj_... --env <name> --json` writes `.dcloud/` (it ignores itself in git). Without a link,
   pass `--project` and `--env` to each command. With a key, `--project` is required.
 - `dcloud agents` writes these instructions into the repository's `AGENTS.md` (and `CLAUDE.md`), so other agents get them too.
@@ -47,7 +47,7 @@ Check with `dcloud status --json`: it answers the services, or a refusal that sa
 ## 4. The deploy loop
 
 1. `dcloud status --json`: the environment's services, each with its latest deployment and state.
-2. A service built from GitHub deploys its branch's latest commit: commit and push first. A service whose `dispra.yaml` has
+2. A service built from GitHub deploys its branch's latest commit: commit and push first. A service whose `dcloud.yaml` has
    `source: {path: ...}` deploys the folder (`--path` overrides it).
 3. `dcloud deploy <service> --wait --json`: starts the deployment and waits until it is `live` or ends otherwise. The last line has
    `status` (`ok` or `failed`), `dep` (the deployment id), `state` and `error_code`. Exit 1 means it didn't go live.
@@ -62,7 +62,7 @@ Check with `dcloud status --json`: it answers the services, or a refusal that sa
 Other deployment commands: `dcloud redeploy <service>` (the live build again, for new variables), `dcloud restart <service>`,
 `dcloud rollback <service> [dep_...]` (to the one before by default).
 
-## 5. Variables, domains, dispra.yaml
+## 5. Variables, domains, dcloud.yaml
 
 - Variables: `dcloud vars --json` (the environment's) or `dcloud vars --service <service> --json` list names, never values.
   `dcloud vars set KEY=value --service <service>`, `dcloud vars import .env`, `dcloud vars unset KEY`. A running service picks
@@ -70,7 +70,7 @@ Other deployment commands: `dcloud redeploy <service>` (the live build again, fo
 - Never print, log, echo or commit secret values. Prefer asking the person to set secrets themselves.
 - Domains: `dcloud domain add <service> <domain> --json` answers the DNS records to create. Give them to the person, then
   `dcloud domain verify <domain> --json` once they're set. `dcloud domains --json` lists them with their state.
-- `dispra.yaml` describes an environment (services, variables, domains, volumes). `dcloud config validate` checks the file,
+- `dcloud.yaml` describes an environment (services, variables, domains, volumes). `dcloud config validate` checks the file,
   `dcloud config export` writes the current environment as one. Always run `dcloud plan --json` and read the changes before
   `dcloud apply`; `apply --prune` also deletes what the file leaves out.
 

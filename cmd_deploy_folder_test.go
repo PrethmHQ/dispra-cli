@@ -31,7 +31,7 @@ func TestDeployUploadsTheFolder(t *testing.T) {
 	}))
 	defer bucket.Close()
 	f := newFakeAPI(t)
-	f.on("GET /v1/cloud/services/svc_1/settings", map[string]any{"source": "dispra_yaml", "source_kind": "upload"})
+	f.on("GET /v1/cloud/services/svc_1/settings", map[string]any{"source": "dcloud_yaml", "source_kind": "upload"})
 	f.on("POST /v1/cloud/services/svc_1/uploads", func(r *http.Request) (int, any) {
 		return 201, map[string]any{"upload_ref": "uploads/svc_1/x.tar.gz", "upload_url": bucket.URL + "/b/uploads/svc_1/x.tar.gz", "method": "PUT",
 			"headers": map[string]string{"Content-Type": "application/gzip", "Content-Length": "0"}}

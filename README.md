@@ -45,7 +45,7 @@ In CI, set `DCLOUD_TOKEN` to a project's developer key instead of signing in.
 `dcloud agents` writes the instructions Claude Code, Codex, Cursor and other agents read into the repository: a block in
 `AGENTS.md`, and an `@AGENTS.md` import in `CLAUDE.md` when the repository has one (or with `--claude`). The block tells the agent
 to call dcloud with `--json`, how to read refusals, the deploy loop (status, deploy, logs, fix), variables, domains,
-`dispra.yaml` and importing templates, what not to run on production without asking, and the linked project and environment. It sits between
+`dcloud.yaml` and importing templates, what not to run on production without asking, and the linked project and environment. It sits between
 `<!-- dcloud:start -->` and `<!-- dcloud:end -->`: running `dcloud agents` again replaces it and leaves the rest of the file alone.
 `dcloud agents --print` writes it to stdout instead. No sign-in needed.
 

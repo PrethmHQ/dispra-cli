@@ -45,7 +45,7 @@ func cmdStatus(env Env, _ []string) int {
 			rows = append(rows, []string{s.Name, dash(s.DepState), dash(s.Dep), fmt.Sprintf("%dm", s.CPUMillis), fmt.Sprintf("%dMi", s.MemoryMB), s.Svc})
 		}
 		if len(rows) == 0 {
-			a.say("No services yet. Add them to dispra.yaml and run dcloud apply.")
+			a.say("No services yet. Add them to dcloud.yaml and run dcloud apply.")
 			return nil
 		}
 		a.table([]string{"SERVICE", "STATE", "DEPLOYMENT", "CPU", "MEMORY", "ID"}, rows)

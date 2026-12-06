@@ -1,5 +1,5 @@
 // Command dcloud is the Dispra Cloud CLI, for people and for AI agents: everything inside a project of a workspace (services, deployments,
-// logs, shells, variables, volumes, domains, environments, and dispra.yaml). Creating projects, people, billing and workspace settings are
+// logs, shells, variables, volumes, domains, environments, and dcloud.yaml). Creating projects, people, billing and workspace settings are
 // the dashboard's.
 package main
 
@@ -94,9 +94,9 @@ func init() {
 		"volume":       {"volume create <name> --size 10Gi | attach <name> <service> <path> | backup <name> | restore <name> <bkp_...>", "manage a volume", volumeFlags},
 		"domains":      {"domains [service]", "custom domains", noFlags(cmdDomains)},
 		"domain":       {"domain add <service> <domain> | remove <domain> | verify <domain>", "manage a custom domain", noFlags(cmdDomain)},
-		"plan":         {"plan [-f dispra.yaml] [--prune]", "what applying dispra.yaml would change", configFlags("plan")},
-		"apply":        {"apply [-f dispra.yaml] [--prune] [--no-deploy]", "apply dispra.yaml (shows the plan, then asks)", configFlags("apply")},
-		"config":       {"config export | validate [-f dispra.yaml]", "write the environment as dispra.yaml, or check a file", configFlags("config")},
+		"plan":         {"plan [-f dcloud.yaml] [--prune]", "what applying dcloud.yaml would change", configFlags("plan")},
+		"apply":        {"apply [-f dcloud.yaml] [--prune] [--no-deploy]", "apply dcloud.yaml (shows the plan, then asks)", configFlags("apply")},
+		"config":       {"config export | validate [-f dcloud.yaml]", "write the environment as dcloud.yaml, or check a file", configFlags("config")},
 		"templates":    {"templates [search words] [--tag t]", "search the template Marketplace", templatesFlags},
 		"template":     {"template <slug> [--docs [path]]", "a Marketplace template: what it creates, the variables to set, its docs", templateFlags},
 		"import":       {"import <slug> [--wait]", "import a template into the environment (shows the preview, then asks)", importFlags},

@@ -188,12 +188,12 @@ Deploy loop:
    (the running service's log). Fix the cause, then deploy again.
 - Without ` + "`--no-follow`" + ` (or ` + "`--page`" + `), ` + "`dcloud logs`" + ` follows the live log and never returns.
 
-Variables, domains and dispra.yaml:
+Variables, domains and dcloud.yaml:
 - ` + "`dcloud vars --json`" + ` lists names, never values. ` + "`dcloud vars set K=V --service <service>`" + ` sets one; ` + "`dcloud redeploy <service>`" + ` applies it.
 - Never print, log or commit secret values.
 - ` + "`dcloud domain add <service> <domain> --json`" + ` answers the DNS records to create: give them to the person, then run
   ` + "`dcloud domain verify <domain> --json`" + ` once they're set. ` + "`dcloud domains --json`" + ` lists them.
-- ` + "`dispra.yaml`" + ` describes the environment. Run ` + "`dcloud plan --json`" + ` and read the changes before ` + "`dcloud apply`" + `.
+- ` + "`dcloud.yaml`" + ` describes the environment. Run ` + "`dcloud plan --json`" + ` and read the changes before ` + "`dcloud apply`" + `.
 - Templates: ` + "`dcloud templates <words> --json`" + ` searches the Marketplace, ` + "`dcloud template <slug> --json`" + ` reads one, and
   ` + "`dcloud import <slug> --json`" + ` answers the import plan (exit 2): show it to the person, add ` + "`--yes`" + ` once they approve.
 

@@ -294,10 +294,27 @@ func TestDomainVerifyFindsID(t *testing.T) {
 	}
 }
 
+// A folder that still has the file under its old name (dispra.yaml) is read, and the person is told to rename it.
+func TestPlanReadsTheOldFileNameAndSaysToRenameIt(t *testing.T) {
+	f := newFakeAPI(t)
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "dispra.yaml"), []byte("services:\n  api:\n    replicas: 2\n"), 0o644)
+	f.on("POST /v1/cloud/environments/env_1/config/plan", map[string]any{"plan_hash": "pln_1", "changes": []any{}, "unmanaged": []any{}, "warnings": []any{}})
+	wd, _ := os.Getwd()
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(wd)
+	code, out, e := f.dcloud(t, "plan")
+	if code != 0 || !strings.Contains(e, "the file is now called dcloud.yaml") || !strings.Contains(e, "mv ") {
+		t.Fatalf("exit %d out %q err %q", code, out, e)
+	}
+}
+
 func TestPlanApply(t *testing.T) {
 	f := newFakeAPI(t)
 	dir := t.TempDir()
-	file := filepath.Join(dir, "dispra.yaml")
+	file := filepath.Join(dir, "dcloud.yaml")
 	_ = os.WriteFile(file, []byte("services:\n  api:\n    replicas: 2\n"), 0o644)
 	plan := map[string]any{"plan_hash": "pln_1", "changes": []any{map[string]any{"action": "update", "kind": "service", "target": "api",
 		"fields": []any{map[string]any{"field": "replicas", "from": 1, "to": 2}}}}, "unmanaged": []any{"worker"}, "warnings": []any{}}
@@ -369,7 +386,7 @@ func TestConsoleURL(t *testing.T) {
 	}
 }
 
-// dispra.yaml's project: and environment: are the target when no flag names one; flags still win.
+// dcloud.yaml's project: and environment: are the target when no flag names one; flags still win.
 func TestTargetFromFile(t *testing.T) {
 	cfg := []byte(`{"project":"prj_f","environment":"staging","services":{}}`)
 	if e := targetFromFile(Env{}, cfg); e.Project != "prj_f" || e.Env != "staging" {

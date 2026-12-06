@@ -14,7 +14,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// folderDeploy uploads the folder of a service deployed from a dispra.yaml file and answers the upload_ref to deploy ("" for a service built
+// folderDeploy uploads the folder of a service deployed from a dcloud.yaml file and answers the upload_ref to deploy ("" for a service built
 // from GitHub or an image: its deploy builds the branch head or pulls the image, as before). The archive goes straight to the uploads bucket
 // through the link the API answers; it never passes through the API.
 func (a *App) folderDeploy(svc service, flagPath string) (string, error) {
@@ -28,7 +28,7 @@ func (a *App) folderDeploy(svc service, flagPath string) (string, error) {
 	fromFolder := st.SourceKind == "upload" || st.SourceKind == ""
 	switch {
 	case st.SourceKind == "repo" && flagPath != "":
-		return "", a.refuse("source_is_git", svc.Name+" deploys from GitHub: push to its branch, or run dcloud deploy "+svc.Name+" without --path. To deploy it from a folder instead, set source: {path: .} in dispra.yaml and dcloud apply.")
+		return "", a.refuse("source_is_git", svc.Name+" deploys from GitHub: push to its branch, or run dcloud deploy "+svc.Name+" without --path. To deploy it from a folder instead, set source: {path: .} in dcloud.yaml and dcloud apply.")
 	case st.SourceKind == "image" && flagPath != "":
 		return "", a.refuse("source_is_image", svc.Name+" runs an image: dcloud deploy pulls it again; it has no folder to upload.")
 	case !fromFolder:
@@ -74,8 +74,8 @@ func (a *App) folderDeploy(svc service, flagPath string) (string, error) {
 	return up.UploadRef, nil
 }
 
-// folderOf is the folder to upload: --path, else the service's source.path in the nearest dispra.yaml (relative to the file), else the folder of
-// dispra.yaml, else the current folder.
+// folderOf is the folder to upload: --path, else the service's source.path in the nearest dcloud.yaml (relative to the file), else the folder of
+// dcloud.yaml, else the current folder.
 func folderOf(name, flagPath string) (string, error) {
 	if flagPath != "" {
 		return filepath.Abs(flagPath)

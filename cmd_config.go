@@ -31,10 +31,10 @@ type configPlan struct {
 	Warnings  []string     `json:"warnings"`
 }
 
-// configFlags: plan and apply dispra.yaml against the environment, export the environment as dispra.yaml, or validate a file offline.
+// configFlags: plan and apply dcloud.yaml against the environment, export the environment as dcloud.yaml, or validate a file offline.
 func configFlags(mode string) func(*flag.FlagSet) func(Env, []string) int {
 	return func(fs *flag.FlagSet) func(Env, []string) int {
-		file := fs.String("f", "", "the dispra.yaml to read (default: the one here or in a folder above)")
+		file := fs.String("f", "", "the dcloud.yaml to read (default: the one here or in a folder above)")
 		var prune, noDeploy *bool
 		if mode != "config" {
 			prune = fs.Bool("prune", false, "also delete what the file leaves out (services, groups, variables, domains, regions; never volumes)")
@@ -50,10 +50,10 @@ func configFlags(mode string) func(*flag.FlagSet) func(Env, []string) int {
 				case arg(args, 0) == "export" && len(args) == 1:
 					return configExport(env, *file)
 				}
-				return env.P.Refuse(refusal("usage", "usage: dcloud config export [-f dispra.yaml] | validate [-f dispra.yaml]"))
+				return env.P.Refuse(refusal("usage", "usage: dcloud config export [-f dcloud.yaml] | validate [-f dcloud.yaml]"))
 			}
 			if len(args) > 0 {
-				return env.P.Refuse(refusal("usage", fmt.Sprintf("usage: dcloud %s [-f dispra.yaml] [--prune]", mode)))
+				return env.P.Refuse(refusal("usage", fmt.Sprintf("usage: dcloud %s [-f dcloud.yaml] [--prune]", mode)))
 			}
 			path, cfg, code := loadConfig(env, *file)
 			if code != 0 {
@@ -80,7 +80,7 @@ func configFlags(mode string) func(*flag.FlagSet) func(Env, []string) int {
 	}
 }
 
-// targetFromFile: the file's own project and environment (dispra.yaml's project: and environment:) are the target when no flag names
+// targetFromFile: the file's own project and environment (dcloud.yaml's project: and environment:) are the target when no flag names
 // one, ahead of the folder's link: the server refuses a file applied anywhere else anyway.
 func targetFromFile(env Env, cfg json.RawMessage) Env {
 	var f struct {
@@ -107,6 +107,9 @@ func loadConfig(env Env, file string) (string, json.RawMessage, int) {
 		if err != nil {
 			return "", nil, env.P.Refuse(refusal("config_not_found", err.Error()))
 		}
+		if dconfig.IsLegacy(p) {
+			env.P.Info("%s", dconfig.RenameHint(p))
+		}
 		path = p
 	}
 	cfg, err := dconfig.Load(path)
@@ -129,7 +132,7 @@ func configValidate(env Env, file string) int {
 	return 0
 }
 
-// configExport writes the environment as dispra.yaml: to stdout, or to -f (an existing file is replaced only with --yes).
+// configExport writes the environment as dcloud.yaml: to stdout, or to -f (an existing file is replaced only with --yes).
 func configExport(env Env, file string) int {
 	return withTarget(env, func(a *App) error {
 		var resp struct {

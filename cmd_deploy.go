@@ -8,14 +8,14 @@ import (
 	"time"
 )
 
-// deployFlags: deploy (build the latest commit; for a service deployed from a dispra.yaml folder, upload the folder and build it), redeploy
+// deployFlags: deploy (build the latest commit; for a service deployed from a dcloud.yaml folder, upload the folder and build it), redeploy
 // (the live build again), rollback (an earlier deployment; default the one before the live one). --wait follows the deployment until it ends.
 func deployFlags(action string) func(*flag.FlagSet) func(Env, []string) int {
 	return func(fs *flag.FlagSet) func(Env, []string) int {
 		wait := fs.Bool("wait", false, "wait until the deployment ends (exit 1 if it fails)")
 		var path *string
 		if action == "deploy" {
-			path = fs.String("path", "", "the folder to upload (default: the service's source.path in dispra.yaml, else the current folder)")
+			path = fs.String("path", "", "the folder to upload (default: the service's source.path in dcloud.yaml, else the current folder)")
 		}
 		return func(env Env, args []string) int {
 			return withTarget(env, func(a *App) error {

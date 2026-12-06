@@ -1,4 +1,4 @@
-// Package pack turns a folder into the gzip tar `dcloud deploy` uploads for a service deployed from a dispra.yaml file.
+// Package pack turns a folder into the gzip tar `dcloud deploy` uploads for a service deployed from a dcloud.yaml file.
 //
 // What goes in: every file under the folder except what its .gitignore files (at any level) and a .dcloudignore at the root exclude, and never
 // .git or .dcloud. The archive is reproducible: entries in name order, no times, owners or user names, modes 0644 or 0755, so the same files give
